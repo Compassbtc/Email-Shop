@@ -84,7 +84,7 @@ export async function POST(req: NextRequest) {
     const found = new Map<string, { email: string; website: string; business: string; country: string }>();
     const errors: string[] = [];
     let sitesVisited = 0;
-    for (const item of candidates) {
+    await Promise.all(candidates.map(async (item) => {
       try {
         const page = await fetchPublicPage(item.url!);
         sitesVisited++;
@@ -94,14 +94,15 @@ export async function POST(req: NextRequest) {
           }
         };
         add(page.html);
-        for (const link of contactLinks(page.html, page.url).slice(0, 2)) {
-          try { const contact = await fetchPublicPage(link); add(contact.html); }
-          catch { errors.push(new URL(link).hostname + ": contact page unavailable"); }
+        const contact = contactLinks(page.html, page.url)[0];
+        if (contact) {
+          try { const contactPage = await fetchPublicPage(contact); add(contactPage.html); }
+          catch { errors.push(new URL(contact).hostname + ": contact page unavailable"); }
         }
       } catch (error: unknown) {
         errors.push((item.url || "Website") + ": " + (error instanceof Error ? error.message : "Could not fetch"));
       }
-    }
+    }));
     const emails = [...found.values()];
     await recordEvent("extract_search", { keyword, country, sites: sitesVisited, found: emails.length });
     return NextResponse.json({ emails, sitesVisited, candidates: candidates.length, errors: errors.slice(0, 10), message: emails.length ? undefined : "No public email addresses were found on the websites checked." });
