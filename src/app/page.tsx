@@ -47,7 +47,7 @@ UNIQUE DOMAINS (${domains.length})
 ${domains.join("\n")}`);
         setNotice(`Sorted ${found.length} unique email address(es) across ${domains.length} domain(s).`);
       }else if(tool==="extract"){
-        if(searchKeyword.trim()&&searchCountry.trim()){
+        if(searchKeyword.trim()){
           const res=await fetch("/api/extract/search",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({keyword:searchKeyword,country:searchCountry})});
           const data=await res.json();if(!res.ok)throw new Error(data.error||"Search extraction failed.");
           const rows=data.emails||[];setResultRows(rows);
@@ -55,7 +55,7 @@ ${domains.join("\n")}`);
           setNotice(`Found ${rows.length} unique email address(es) from ${data.sitesVisited||0} websites. ${(data.errors||[]).length?`${data.errors.length} website/page(s) could not be checked. Details: ${(data.errors||[]).slice(0,3).join(" | ")}`:""} ${data.message||""}`);
         }else{
           const urls=input.split(/[\s,]+/).filter(Boolean);
-          if(!urls.length)throw new Error("Enter a keyword and country, or paste website URLs.");
+          if(!urls.length)throw new Error("Enter a keyword or domain, or paste website URLs.");
           const all:string[]=[],errors:string[]=[];
           for(let i=0;i<urls.length;i+=10){
             const res=await fetch("/api/extract",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({urls:urls.slice(i,i+10)})});
@@ -101,10 +101,10 @@ ${domains.join("\n")}`);
     <section className="workspace">
       <aside className="sidebar"><div className="sideLabel">TOOLS</div>{(["extract","verify","sort","send"] as Tool[]).map((t,i)=><button key={t} className={`nav ${tool===t?"active":""}`} disabled={!enabled[t]} onClick={()=>{setTool(t);setInput("");setOutput("");setNotice("");setFileName("");setSmtp({host:"",port:"587",username:"",password:"",fromEmail:"",fromName:""});setMessage("");setPlainText("");}}><span>{["⌕","✓","☷","➤"][i]}</span>{toolNames[t]}{!enabled[t]?" (Paused)":""}</button>)}<div className="sideNote"><b>Free to use</b><p>No account, subscription or payment required. Fair-use limits help keep the service available.</p></div></aside>
       <section className="panel"><div className="panelHead"><div><div className="eyebrow">EMAIL SHOP / {tool.toUpperCase()}</div><h2>{toolNames[tool]}</h2><p>{descriptions[tool]}</p></div><span className="toolMark">{({extract:"⌕",verify:"✓",sort:"☷",send:"➤"} as Record<Tool,string>)[tool]}</span></div>
-        {tool==="extract"&&<div className="smtpGrid searchFields"><div><label>Keyword / Business type</label><input value={searchKeyword} onChange={e=>setSearchKeyword(e.target.value)} placeholder="e.g. Real estate companies"/></div><div><label>Country</label><input value={searchCountry} onChange={e=>setSearchCountry(e.target.value)} placeholder="e.g. Nigeria"/></div></div>}
+        {tool==="extract"&&<div className="smtpGrid searchFields"><div><label>Keyword / Business type</label><input value={searchKeyword} onChange={e=>setSearchKeyword(e.target.value)} placeholder="e.g. Real estate companies or example.com"/></div><div><label>Country (optional)</label><input value={searchCountry} onChange={e=>setSearchCountry(e.target.value)} placeholder="e.g. Nigeria"/></div></div>}
         <label>{tool==="extract"?"Or paste website URLs (optional)":tool==="send"?"Recipient email addresses":"Email addresses or text"}</label>
         <textarea value={input} onChange={e=>setInput(e.target.value)} placeholder={tool==="extract"?"https://example.com\nhttps://another-site.com":"Paste email addresses, a list, or text containing email addresses…"} rows={tool==="send"?4:tool==="extract"?4:8}/>
-        {tool==="extract"&&<div className="hint">Keyword + country searches the free Purili web index, then checks up to 10 public websites and selected contact pages. Search coverage depends on the index.</div>}
+        {tool==="extract"&&<div className="hint">Search by keyword or domain. EMAIL SHOP checks public search results and selected contact pages. Add a country to narrow keyword searches. Free search coverage may vary.</div>}
         <div className="fileRow"><label className="uploadLabel">＋ Upload TXT / CSV / Excel <input type="file" accept=".txt,.csv,.xls,.xlsx" onChange={e=>handleFile(e.target.files?.[0])}/></label><span>{fileName?`Loaded: ${fileName}`:"Maximum file size: 5 MB"}</span></div>
         {tool==="send"&&<><label>Subject</label><input value={subject} onChange={e=>setSubject(e.target.value)} placeholder="Your subject line"/><div className="smtpBox"><h3>Your SMTP settings</h3><p>These details are used only for this session and the current request. They are not saved in EMAIL SHOP.</p>
           <div className="smtpGrid"><div><label>SMTP Host</label><input value={smtp.host} onChange={e=>setSmtp({...smtp,host:e.target.value})} placeholder="smtp.example.com"/></div><div><label>SMTP Port</label><select value={smtp.port} onChange={e=>setSmtp({...smtp,port:e.target.value})}><option value="587">587 – STARTTLS</option><option value="465">465 – SSL/TLS</option></select></div>
