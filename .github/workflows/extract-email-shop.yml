@@ -1,0 +1,38 @@
+name: Extract EMAIL SHOP project
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  extract:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Extract project files into repository root
+        run: |
+          set -e
+          test -f email-shop-cloudflare-ready.zip
+          mkdir -p /tmp/email-shop-unpack
+          unzip -q email-shop-cloudflare-ready.zip -d /tmp/email-shop-unpack
+          test -d /tmp/email-shop-unpack/email-shop-work
+          cp -a /tmp/email-shop-unpack/email-shop-work/. .
+          rm email-shop-cloudflare-ready.zip
+
+      - name: Commit extracted application
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "No changes to commit."
+          else
+            git commit -m "Extract EMAIL SHOP application files"
+            git push
+          fi
