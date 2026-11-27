@@ -4,7 +4,7 @@ import { guard } from "@/lib/api";
 import { recordEvent, isToolEnabled } from "@/lib/limits";
 
 export const runtime = "nodejs";
-const emailRe = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}/gi;
+const emailRe = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
 const contactPath = /contact|about|team|staff|impressum|reach-us/i;
 const MAX_SITES = 20;
 type SearchResult = { title: string; url: string };
@@ -43,11 +43,11 @@ async function fetchPublicPage(rawUrl: string) {
 }
 function contactLinks(html: string, base: URL) {
   const links = new Set<string>();
-  const anchorRe = /<a\\b[^>]*href\\s*=\\s*["']([^"'#]+)["'][^>]*>([\\s\\S]*?)<\\/a>/gi;
+  const anchorRe = /<a\b[^>]*href\s*=\s*["']([^"'#]+)["'][^>]*>([\s\S]*?)<\/a>/gi;
   let match: RegExpExecArray | null;
   while ((match = anchorRe.exec(html)) && links.size < 3) {
     const href = decodeHtml(match[1]);
-    const label = (match[2].replace(/<[^>]*>/g, " ") + " " + href).replace(/\\s+/g, " ");
+    const label = (match[2].replace(/<[^>]*>/g, " ") + " " + href).replace(/\s+/g, " ");
     if (!contactPath.test(label)) continue;
     try {
       const target = new URL(href, base);
@@ -66,7 +66,7 @@ async function searchWeb(query: string): Promise<SearchResult[]> {
     if (!response.ok) throw new Error("Free search source returned HTTP " + response.status);
     const html = await response.text();
     const results: SearchResult[] = [];
-    const anchorRe = /<a[^>]*class=["'][^"']*result__a[^"']*["'][^>]*href=["']([^"']+)["'][^>]*>([\\s\\S]*?)<\\/a>/gi;
+    const anchorRe = /<a[^>]*class=["'][^"']*result__a[^"']*["'][^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
     let match: RegExpExecArray | null;
     while ((match = anchorRe.exec(html)) && results.length < MAX_SITES) {
       try {
@@ -76,7 +76,7 @@ async function searchWeb(query: string): Promise<SearchResult[]> {
         if (redirected) href = redirected;
         const target = new URL(href);
         if (!["http:", "https:"].includes(target.protocol)) continue;
-        const title = decodeHtml(match[2].replace(/<[^>]*>/g, " ")).replace(/\\s+/g, " ").trim();
+        const title = decodeHtml(match[2].replace(/<[^>]*>/g, " ")).replace(/\s+/g, " ").trim();
         if (title) results.push({ title: title.slice(0, 180), url: target.toString() });
       } catch { /* Ignore non-result links. */ }
     }
@@ -93,9 +93,9 @@ export async function POST(req: NextRequest) {
     const keyword = typeof body.keyword === "string" ? body.keyword.trim().slice(0, 100) : "";
     const country = typeof body.country === "string" ? body.country.trim().slice(0, 80) : "";
     if (!keyword || keyword.length < 2) return NextResponse.json({ error: "Enter a keyword or domain with at least 2 characters." }, { status: 400 });
-    const directDomain = /^(https?:\\/\\/)?([a-z0-9-]+\\.)+[a-z]{2,}([\\/\\?#].*)?$/i.test(keyword);
+    const directDomain = /^(https?:\/\/)?([a-z0-9-]+\.)+[a-z]{2,}([\/\?#].*)?$/i.test(keyword);
     const candidates = directDomain
-      ? [{ title: keyword, url: /^https?:\\/\\//i.test(keyword) ? keyword : "https://" + keyword }]
+      ? [{ title: keyword, url: /^https?:\/\//i.test(keyword) ? keyword : "https://" + keyword }]
       : await searchWeb([keyword, country, "business company contact email"].filter(Boolean).join(" "));
     if (!candidates.length) {
       await recordEvent("extract_search", { keyword, country, sites: 0, found: 0 });
