@@ -11,12 +11,26 @@ const syntax = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const cleanText = (v: unknown, max: number) => typeof v === "string" ? v.trim().slice(0, max) : "";
 
 async function validateSmtpHost(hostInput: string) {
-  const host = hostInput.trim().toLowerCase().replace(/\.$/, "");
-  if (!host || host.length > 253 || /[\s/@\\]/.test(host)) throw new Error("Enter a valid SMTP host name.");
-  const ip = isIP(host);
-  const addresses = ip ? [{ address: host }] : await lookup(host, { all: true, verbatim: true });
-  if (!addresses.length || addresses.some(x => !isPublicIp(x.address))) throw new Error("SMTP host must resolve only to public IP addresses.");
-  return host;
+  const rawHost = hostInput.trim().toLowerCase();
+  const host = rawHost.startsWith("[") && rawHost.endsWith("]") ? rawHost.slice(1, -1) : rawHost;
+  if (!host || host.length > 253 || /[\s/@\\\[\]%]/.test(host)) {
+    throw new Error("Enter a valid SMTP host name.");
+  }
+
+  const ipVersion = isIP(host);
+  const hostnamePattern = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)(?:\.(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?))*\.?$/;
+  if (!ipVersion && !hostnamePattern.test(host)) {
+    throw new Error("Enter a valid SMTP host name.");
+  }
+
+  const addresses = ipVersion ? [host] : await resolvePublicAddresses(host);
+  if (!addresses.length || addresses.some((address) => !isPublicIp(address))) {
+    throw new Error("SMTP host must resolve only to public IP addresses.");
+  }
+
+  // Pin the connection to an address we just checked. Keep the original
+  // hostname for TLS SNI and certificate-name verification.
+  return { hostname: host, address: addresses[0], isIp: Boolean(ipVersion) };
 }
 
 export async function POST(req: NextRequest) {
@@ -26,7 +40,7 @@ export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
     const { mode, smtp } = body;
-    const host = await validateSmtpHost(cleanText(smtp?.host, 253));
+    const smtpTarget = await validateSmtpHost(cleanText(smtp?.host, 253));
     const port = Number(smtp?.port);
     if (![465, 587].includes(port)) return NextResponse.json({ error: "Use SMTP port 465 (SSL) or 587 (STARTTLS)." }, { status: 400 });
     const user = cleanText(smtp?.username, 254);
@@ -35,11 +49,21 @@ export async function POST(req: NextRequest) {
     const fromName = cleanText(smtp?.fromName, 120);
     if (!user || !pass || pass.length > 512 || !syntax.test(fromEmail)) return NextResponse.json({ error: "Enter your SMTP username, password and valid sender email." }, { status: 400 });
     const transporter = nodemailer.createTransport({
-      host, port, secure: port === 465,
+      // Connect to the vetted IP to prevent a second DNS lookup at connect time.
+      host: smtpTarget.address,
+      port,
+      secure: port === 465,
       requireTLS: port === 587,
       auth: { user, pass },
-      connectionTimeout: 12_000, greetingTimeout: 12_000, socketTimeout: 25_000,
-      tls: { rejectUnauthorized: true, minVersion: "TLSv1.2" },
+      connectionTimeout: 12_000,
+      greetingTimeout: 12_000,
+      socketTimeout: 25_000,
+      tls: {
+        // Preserve hostname verification and SNI when connecting by IP.
+        ...(smtpTarget.isIp ? {} : { servername: smtpTarget.hostname }),
+        rejectUnauthorized: true,
+        minVersion: "TLSv1.2",
+      },
     });
     try {
       await transporter.verify();
@@ -55,7 +79,7 @@ export async function POST(req: NextRequest) {
       if (htmlInput.length > 50_000) return NextResponse.json({ error: "HTML message is too large (50 KB maximum)." }, { status: 400 });
       const html = htmlInput ? sanitizeHtml(htmlInput, {
         allowedTags: sanitizeHtml.defaults.allowedTags.concat(["img", "h1", "h2", "u", "s", "del", "table", "thead", "tbody", "tr", "td", "th", "center", "hr"]),
-        allowedAttributes: { a: ["href", "name", "target"], img: ["src", "alt", "width", "height"], '*': ["style"], td: ["colspan", "rowspan"], th: ["colspan", "rowspan"] },
+        allowedAttributes: { a: ["href", "name", "target"], img: ["src", "alt", "width", "height"], "*": ["style"], td: ["colspan", "rowspan"], th: ["colspan", "rowspan"] },
         allowedSchemes: ["http", "https", "mailto"],
         disallowedTagsMode: "discard",
       }) : undefined;
