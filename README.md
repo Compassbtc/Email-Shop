@@ -8,7 +8,7 @@ Public, no-registration email utilities built with Next.js.
 - Email extraction from up to 10 public URLs per request
 - Email syntax and DNS MX checks in batches
 - Deduplication, domain grouping and CSV export
-- User-supplied SMTP sending (ports 465/587), HTML and plain-text composition, preview, connection test, and per-recipient delivery results (up to 100 opted-in recipients per request)
+- User-supplied SMTP sending (ports 465/587), HTML and plain-text composition, preview, connection test, and per-recipient delivery results (provider-controlled sending quota)
 - Admin console at `/admin` with activity snapshots and tool on/off controls
 - API rate limiting, request caps and private-network URL checks for extraction
 
@@ -41,7 +41,7 @@ Production API routes fail closed if Redis is not configured. Do not put secrets
 - File upload: 5 MB per file, processed in browser; file contents are not uploaded to the server except the resulting request data.
 - Extractor: maximum 10 URLs per API request; does not crawl an entire website.
 - Verifier: maximum 100 addresses per API request.
-- Sender: maximum 100 unique recipients per request; only lawful, opted-in messages.
+- Sender: no fixed recipient-count quota in EMAIL SHOP; SMTP provider quotas and the platform API abuse throttle apply. Only lawful, opted-in messages.
 - Admin analytics: latest 500 event records and aggregate counters in Upstash Redis. The admin panel is not a full user-management system because public visitors do not have accounts.
 
 ## SMTP sender notes
@@ -50,7 +50,7 @@ Production API routes fail closed if Redis is not configured. Do not put secrets
 - HTML is sanitized server-side before delivery; scripts, forms, and unsafe URL schemes are removed. An optional plain-text fallback is supported.
 - SMTP hostnames are DNS-checked and private/reserved IPs are rejected to reduce server-side request forgery risk. Only ports 465 and 587 are allowed.
 - SMTP credentials are held in page memory and included only in the HTTPS test/send request. Do not use public/shared devices; clear the page when finished. The app does not write credentials to Redis, files, or browser storage.
-- The sender is rate-limited and restricted to 100 recipients per request. Use only for recipients who explicitly opted in and provide a working unsubscribe method appropriate to your use case.
+- The sender has a platform API abuse throttle, but no fixed recipient-count cap. The connected SMTP provider controls its own hourly, daily, per-message and account sending quotas; provider rejections are reported as failed deliveries. Use only for recipients who explicitly opted in and provide a working unsubscribe method appropriate to your use case.
 - This implementation has not been security-audited. A production launch still needs a managed WAF/bot protection, robust consent/complaint/suppression workflows, monitoring, and provider-specific SMTP testing.
 
 
