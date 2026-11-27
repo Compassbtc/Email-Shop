@@ -12,7 +12,8 @@ const cleanText = (v: unknown, max: number) => typeof v === "string" ? v.trim().
 
 async function validateSmtpHost(hostInput: string) {
   const rawHost = hostInput.trim().toLowerCase();
-  const host = rawHost.startsWith("[") && rawHost.endsWith("]") ? rawHost.slice(1, -1) : rawHost;
+  const unwrappedHost = rawHost.startsWith("[") && rawHost.endsWith("]") ? rawHost.slice(1, -1) : rawHost;
+  const host = unwrappedHost.replace(/\.$/, "");
   if (!host || host.length > 253 || /[\s/@\\\[\]%]/.test(host)) {
     throw new Error("Enter a valid SMTP host name.");
   }
