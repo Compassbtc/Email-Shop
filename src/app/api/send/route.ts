@@ -81,7 +81,7 @@ export async function POST(req: NextRequest) {
       const recipients: string[] = recipientValues.every((value): value is string => typeof value === "string")
         ? [...new Set(recipientValues.map((value) => value.trim().toLowerCase()))]
         : [];
-      if (!recipients.length || recipients.length > 100 || recipients.some((e: string) => !syntax.test(e))) return NextResponse.json({ error: "Enter 1–100 valid recipient addresses per batch." }, { status: 400 });
+      if (!recipients.length || recipients.some((email) => !syntax.test(email))) return NextResponse.json({ error: "Enter valid recipient email addresses." }, { status: 400 });
       if (body.consent !== true) return NextResponse.json({ error: "Confirm that every recipient has opted in." }, { status: 400 });
       const subject = cleanText(body.subject, 180);
       const htmlInput = typeof body.html === "string" ? body.html : "";
