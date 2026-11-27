@@ -28,8 +28,7 @@ export default function Home() {
         const text=await file.text();setInput(text);
       }else if(ext==="xlsx"||ext==="xls"){
         const bytes=await file.arrayBuffer();const workbook=XLSX.read(bytes,{type:"array"});
-        const text=workbook.SheetNames.map(n=>XLSX.utils.sheet_to_csv(workbook.Sheets[n])).join("
-");
+        const text=workbook.SheetNames.map(n=>XLSX.utils.sheet_to_csv(workbook.Sheets[n])).join("\\n");
         setInput(text);
       }else throw new Error("Use a TXT, CSV, XLS or XLSX file.");
       setOutput("");setNotice(`Loaded ${file.name}. Review the data, then run the selected tool.`);
@@ -42,20 +41,17 @@ export default function Home() {
       if(tool==="sort"){
         const found=extractEmails(input),domains=[...new Set(found.map(e=>e.split("@")[1]))].sort();
         const rows=["EMAIL,DOMAIN",...found.sort().map(e=>`${e},${e.split("@")[1]}`)];
-        setOutput(`${rows.join("
-")}
+        setOutput(`${rows.join("\\n")}
 
 UNIQUE DOMAINS (${domains.length})
-${domains.join("
-")}`);
+${domains.join("\\n")}`);
         setNotice(`Sorted ${found.length} unique email address(es) across ${domains.length} domain(s).`);
       }else if(tool==="extract"){
         if(searchKeyword.trim()&&searchCountry.trim()){
           const res=await fetch("/api/extract/search",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({keyword:searchKeyword,country:searchCountry})});
           const data=await res.json();if(!res.ok)throw new Error(data.error||"Search extraction failed.");
           const rows=data.emails||[];setResultRows(rows);
-          setOutput(["EMAIL,BUSINESS,WEBSITE,COUNTRY",...rows.map((r:any)=>[r.email,r.business,r.website,r.country].map((v:any)=>'"'+String(v||"").replace(/"/g,'""')+'"').join(","))].join("
-"));
+          setOutput(["EMAIL,BUSINESS,WEBSITE,COUNTRY",...rows.map((r:any)=>[r.email,r.business,r.website,r.country].map((v:any)=>'"'+String(v||"").replace(/"/g,'""')+'"').join(","))].join("\\n"));
           setNotice(`Found ${rows.length} unique email address(es) from ${data.sitesVisited||0} websites. ${(data.errors||[]).length?`${data.errors.length} website/page(s) could not be checked.`:""} ${data.message||""}`);
         }else{
           const urls=input.split(/[\s,]+/).filter(Boolean);
@@ -66,8 +62,7 @@ ${domains.join("
             const data=await res.json();if(!res.ok)throw new Error(data.error||"Extraction failed.");
             all.push(...data.emails);errors.push(...(data.errors||[]));
           }
-          const unique=[...new Set(all)];setOutput(unique.join("
-"));
+          const unique=[...new Set(all)];setOutput(unique.join("\\n"));
           setNotice(`Found ${unique.length} unique email address(es). ${errors.length?`${errors.length} URL(s) could not be processed.`:""}`);
         }}else if(tool==="verify"){
         const list=extractEmails(input);if(!list.length)throw new Error("Paste email addresses or upload a file.");
@@ -76,8 +71,7 @@ ${domains.join("
           const res=await fetch("/api/verify",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({emails:list.slice(i,i+100)})});
           const data=await res.json();if(!res.ok)throw new Error(data.error||"Verification failed.");all.push(...data.results);
         }
-        setOutput(["EMAIL,FORMAT,DOMAIN,MX,STATUS",...all.map(r=>[r.email,r.format,r.domain,r.mx,r.status].join(","))].join("
-"));
+        setOutput(["EMAIL,FORMAT,DOMAIN,MX,STATUS",...all.map(r=>[r.email,r.format,r.domain,r.mx,r.status].join(","))].join("\\n"));
         setNotice(`Checked ${all.length} addresses. MX checks do not prove that an individual mailbox exists.`);
       }else{
         const list=extractEmails(input);if(!consent)throw new Error("Confirm that every recipient opted in.");
@@ -87,8 +81,7 @@ ${domains.join("
         if(!smtp.host||!smtp.username||!smtp.password||!smtp.fromEmail)throw new Error("Complete your SMTP settings first.");
         const res=await fetch("/api/send",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({mode:"send",smtp,recipients:list,subject,html:htmlMode?message:"",text:htmlMode?plainText:message,consent})});
         const data=await res.json();if(!res.ok)throw new Error(data.error||"Sending failed.");
-        setOutput(["EMAIL,STATUS",...(data.results||[]).map((r:any)=>`${r.email},${r.status}`)].join("
-"));
+        setOutput(["EMAIL,STATUS",...(data.results||[]).map((r:any)=>`${r.email},${r.status}`)].join("\\n"));
         setNotice(`Sent: ${data.accepted}. Failed: ${data.failed}. SMTP password cleared from this page.`);setSmtp({...smtp,password:""});
       }
     }catch(e:any){setNotice(e.message||"Something went wrong.");}
@@ -97,8 +90,7 @@ ${domains.join("
   function download(format:"csv"|"txt"|"xlsx"="csv"){
     let blob:Blob;
     if(format==="xlsx"&&resultRows.length){const sheet=XLSX.utils.json_to_sheet(resultRows);const book=XLSX.utils.book_new();XLSX.utils.book_append_sheet(book,sheet,"Emails");const bytes=XLSX.write(book,{bookType:"xlsx",type:"array"});blob=new Blob([bytes],{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"});}
-    else if(format==="txt"){blob=new Blob([resultRows.length?resultRows.map(r=>r.email).join("
-"):output],{type:"text/plain;charset=utf-8"});}
+    else if(format==="txt"){blob=new Blob([resultRows.length?resultRows.map(r=>r.email).join("\\n"):output],{type:"text/plain;charset=utf-8"});}
     else {blob=new Blob([output],{type:"text/csv;charset=utf-8"});}
     const url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download=`email-shop-${tool}-results.${format}`;a.click();URL.revokeObjectURL(url);
   }
