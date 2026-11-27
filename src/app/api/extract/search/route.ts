@@ -4,22 +4,25 @@ import { guard } from "@/lib/api";
 import { recordEvent, isToolEnabled } from "@/lib/limits";
 
 export const runtime = "nodejs";
-const emailRe = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
+const emailRe = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}/gi;
 const contactPath = /contact|about|team|staff|impressum|reach-us/i;
-const MAX_SITES = 10;
-type SearchResult = { title?: string; url?: string; description?: string };
+const MAX_SITES = 20;
+type SearchResult = { title: string; url: string };
 
+function decodeHtml(value: string) {
+  return value.replace(/&amp;/gi, "&").replace(/&quot;/gi, '"').replace(/&#39;|&apos;/gi, "'").replace(/&lt;/gi, "<").replace(/&gt;/gi, ">");
+}
 function emailsIn(value: string) {
-  const decoded = value.replace(/&commat;|&#64;|&#x40;/gi, "@").replace(/&period;|&#46;|&#x2e;/gi, ".").replace(/&amp;/gi, "&");
+  const decoded = decodeHtml(value).replace(/&commat;|&#64;|&#x40;/gi, "@").replace(/&period;|&#46;|&#x2e;/gi, ".");
   return [...new Set((decoded.match(emailRe) || []).map((email) => email.toLowerCase()))];
 }
 async function fetchPublicPage(rawUrl: string) {
   const url = await assertPublicHttpUrl(rawUrl);
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 6500);
+  const timer = setTimeout(() => controller.abort(), 7000);
   try {
     const response = await fetch(url, { signal: controller.signal, redirect: "error", cache: "no-store",
-      headers: { "User-Agent": "EMAIL-SHOP-Contact-Finder/1.0", "Accept": "text/html,text/plain" } });
+      headers: { "User-Agent": "Mozilla/5.0 (compatible; EMAIL-SHOP/1.0)", "Accept": "text/html,text/plain" } });
     if (!response.ok) throw new Error("Website returned " + response.status);
     const type = response.headers.get("content-type") || "";
     if (!type.includes("text/html") && !type.includes("text/plain")) throw new Error("Not an HTML or text page");
@@ -40,11 +43,11 @@ async function fetchPublicPage(rawUrl: string) {
 }
 function contactLinks(html: string, base: URL) {
   const links = new Set<string>();
-  const anchorRe = /<a\b[^>]*href\s*=\s*["']([^"'#]+)["'][^>]*>([\s\S]*?)<\/a>/gi;
+  const anchorRe = /<a\\b[^>]*href\\s*=\\s*["']([^"'#]+)["'][^>]*>([\\s\\S]*?)<\\/a>/gi;
   let match: RegExpExecArray | null;
   while ((match = anchorRe.exec(html)) && links.size < 3) {
-    const href = match[1].replace(/&amp;/g, "&");
-    const label = (match[2].replace(/<[^>]*>/g, " ") + " " + href).replace(/\s+/g, " ");
+    const href = decodeHtml(match[1]);
+    const label = (match[2].replace(/<[^>]*>/g, " ") + " " + href).replace(/\\s+/g, " ");
     if (!contactPath.test(label)) continue;
     try {
       const target = new URL(href, base);
@@ -52,6 +55,33 @@ function contactLinks(html: string, base: URL) {
     } catch { /* Ignore malformed links. */ }
   }
   return [...links];
+}
+async function searchWeb(query: string): Promise<SearchResult[]> {
+  const endpoint = "https://html.duckduckgo.com/html/?" + new URLSearchParams({ q: query });
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 10000);
+  try {
+    const response = await fetch(endpoint, { signal: controller.signal, cache: "no-store",
+      headers: { "User-Agent": "Mozilla/5.0 (compatible; EMAIL-SHOP/1.0)", "Accept": "text/html" } });
+    if (!response.ok) throw new Error("Free search source returned HTTP " + response.status);
+    const html = await response.text();
+    const results: SearchResult[] = [];
+    const anchorRe = /<a[^>]*class=["'][^"']*result__a[^"']*["'][^>]*href=["']([^"']+)["'][^>]*>([\\s\\S]*?)<\\/a>/gi;
+    let match: RegExpExecArray | null;
+    while ((match = anchorRe.exec(html)) && results.length < MAX_SITES) {
+      try {
+        let href = decodeHtml(match[1]);
+        const parsed = new URL(href, "https://duckduckgo.com");
+        const redirected = parsed.searchParams.get("uddg");
+        if (redirected) href = redirected;
+        const target = new URL(href);
+        if (!["http:", "https:"].includes(target.protocol)) continue;
+        const title = decodeHtml(match[2].replace(/<[^>]*>/g, " ")).replace(/\\s+/g, " ").trim();
+        if (title) results.push({ title: title.slice(0, 180), url: target.toString() });
+      } catch { /* Ignore non-result links. */ }
+    }
+    return results;
+  } finally { clearTimeout(timer); }
 }
 
 export async function POST(req: NextRequest) {
@@ -62,50 +92,41 @@ export async function POST(req: NextRequest) {
     const body = await req.json();
     const keyword = typeof body.keyword === "string" ? body.keyword.trim().slice(0, 100) : "";
     const country = typeof body.country === "string" ? body.country.trim().slice(0, 80) : "";
-    if (!keyword || !country) return NextResponse.json({ error: "Enter both a keyword and a country." }, { status: 400 });
-    if (keyword.length < 2 || country.length < 2) return NextResponse.json({ error: "Keyword and country must contain at least 2 characters." }, { status: 400 });
-
-    const query = keyword + " " + country + " business company website contact email";
-    const searchUrl = "https://puri.li/api/search?" + new URLSearchParams({ q: query, page: "1" });
-    const searchController = new AbortController();
-    const searchTimer = setTimeout(() => searchController.abort(), 9000);
-    let searchResponse: Response;
-    try { searchResponse = await fetch(searchUrl, { signal: searchController.signal, cache: "no-store", headers: { "Accept": "application/json" } }); }
-    finally { clearTimeout(searchTimer); }
-    if (!searchResponse.ok) throw new Error("The free web search service is temporarily unavailable. Please try again later.");
-    const searchData = await searchResponse.json() as { results?: SearchResult[] };
-    const candidates = (Array.isArray(searchData.results) ? searchData.results : [])
-      .filter((item) => typeof item.url === "string" && /^https?:\/\//i.test(item.url))
-      .slice(0, MAX_SITES);
+    if (!keyword || keyword.length < 2) return NextResponse.json({ error: "Enter a keyword or domain with at least 2 characters." }, { status: 400 });
+    const directDomain = /^(https?:\\/\\/)?([a-z0-9-]+\\.)+[a-z]{2,}([\\/\\?#].*)?$/i.test(keyword);
+    const candidates = directDomain
+      ? [{ title: keyword, url: /^https?:\\/\\//i.test(keyword) ? keyword : "https://" + keyword }]
+      : await searchWeb([keyword, country, "business company contact email"].filter(Boolean).join(" "));
     if (!candidates.length) {
       await recordEvent("extract_search", { keyword, country, sites: 0, found: 0 });
-      return NextResponse.json({ emails: [], sitesVisited: 0, errors: [], message: "No matching websites were found in the free search index. Try a broader keyword." });
+      return NextResponse.json({ emails: [], sitesVisited: 0, candidates: 0, errors: [], message: "No matching websites were returned by the free search source. Try another keyword or a domain." });
     }
     const found = new Map<string, { email: string; website: string; business: string; country: string }>();
     const errors: string[] = [];
     let sitesVisited = 0;
     await Promise.all(candidates.map(async (item) => {
       try {
-        const page = await fetchPublicPage(item.url!);
+        const page = await fetchPublicPage(item.url);
         sitesVisited++;
         const add = (html: string) => {
           for (const email of emailsIn(html)) if (!found.has(email)) {
-            found.set(email, { email, website: page.url.origin, business: (item.title || page.url.hostname).slice(0, 180), country });
+            found.set(email, { email, website: page.url.origin, business: item.title || page.url.hostname, country });
           }
         };
         add(page.html);
         const contact = contactLinks(page.html, page.url)[0];
         if (contact) {
           try { const contactPage = await fetchPublicPage(contact); add(contactPage.html); }
-          catch { errors.push(new URL(contact).hostname + ": contact page unavailable"); }
+          catch (error: unknown) { errors.push(new URL(contact).hostname + ": " + (error instanceof Error ? error.message : "contact page unavailable")); }
         }
       } catch (error: unknown) {
-        errors.push((item.url || "Website") + ": " + (error instanceof Error ? error.message : "Could not fetch"));
+        errors.push(item.url + ": " + (error instanceof Error ? error.message : "Could not fetch"));
       }
     }));
     const emails = [...found.values()];
     await recordEvent("extract_search", { keyword, country, sites: sitesVisited, found: emails.length });
-    return NextResponse.json({ emails, sitesVisited, candidates: candidates.length, errors: errors.slice(0, 10), message: emails.length ? undefined : "No public email addresses were found on the websites checked." });
+    return NextResponse.json({ emails, sitesVisited, candidates: candidates.length, errors: errors.slice(0, 10),
+      message: emails.length ? undefined : "No public email addresses were found on the websites checked." });
   } catch (error: unknown) {
     return NextResponse.json({ error: error instanceof Error ? error.message : "Search extraction failed." }, { status: 502 });
   }
