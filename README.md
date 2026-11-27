@@ -5,7 +5,7 @@ Public, no-registration email utilities built with Next.js.
 ## Included
 - Responsive public dashboard and four tools
 - TXT, CSV, XLS and XLSX file upload (5 MB client-side limit)
-- Email extraction from up to 10 public URLs per request
+- Email extraction from up to 10 manually supplied public URLs per request\n- Keyword + country email discovery using the free Purili web index, followed by public website and one detected contact-page check (up to 10 discovered sites per search)\n- Search extraction results include email, business/page title, website and selected country; export as CSV, XLSX or TXT
 - Email syntax and DNS MX checks in batches
 - Deduplication, domain grouping and CSV export
 - User-supplied SMTP sending (ports 465/587), HTML and plain-text composition, preview, connection test, and per-recipient delivery results (provider-controlled sending quota)
@@ -39,7 +39,7 @@ Production API routes fail closed if Redis is not configured. Do not put secrets
 
 ## Current limits
 - File upload: 5 MB per file, processed in browser; file contents are not uploaded to the server except the resulting request data.
-- Extractor: maximum 10 URLs per API request; does not crawl an entire website.
+- URL extractor: maximum 10 URLs per API request; does not crawl an entire website.\n- Keyword extractor: maximum 3 searches per minute per client, up to 10 indexed website results per search, and at most one detected contact page per result. Search coverage depends on the external free index and is not exhaustive; only publicly accessible HTML/text pages are checked.
 - Verifier: maximum 100 addresses per API request.
 - Sender: no fixed recipient-count quota in EMAIL SHOP; SMTP provider quotas and the platform API abuse throttle apply. Only lawful, opted-in messages.
 - Admin analytics: latest 500 event records and aggregate counters in Upstash Redis. The admin panel is not a full user-management system because public visitors do not have accounts.
@@ -74,3 +74,4 @@ This project includes Cloudflare OpenNext configuration. From the project folder
 - Cloudflare deployment is not completed by preparing this source archive. You must connect your Cloudflare account and deploy it.
 
 For Git-based deployment, push this folder to a private GitHub repository, then connect it in Cloudflare Workers Builds. Configure the build command as `npx opennextjs-cloudflare build` and deploy command as `npx opennextjs-cloudflare deploy`. Add the same secrets in the Workers Builds environment settings.
+\n\n## Keyword and country email search\n\n- The Email Extractor can search by a business keyword and country without an API key or paid search subscription. It uses the public Purili web index (`https://puri.li/api/search`) to discover candidate pages, then fetches up to 10 public pages and one same-site contact/about page per result when available.\n- Results are deduplicated and include the email, page/business title, website and selected country. The interface exports CSV, Excel (XLSX) and TXT.\n- The external index is not exhaustive and may have limited country/business coverage. A result is only included when an email address is publicly visible in the fetched HTML/text; JavaScript-rendered, image-only, protected, blocked or non-indexed pages may be missed. No email address is guaranteed to be valid or deliverable.\n- Search queries and candidate URLs are sent to Purili; discovered public websites receive normal page requests from the app. Respect website terms, robots policies, privacy rules and applicable anti-spam/data-protection laws. Use extracted addresses only for lawful, appropriate purposes.\n- The feature uses no EMAIL SHOP paid search API key. The public search service is independently operated and may change availability or impose fair-use controls.\n
