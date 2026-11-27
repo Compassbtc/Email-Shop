@@ -52,7 +52,7 @@ ${domains.join("\n")}`);
           const data=await res.json();if(!res.ok)throw new Error(data.error||"Search extraction failed.");
           const rows=data.emails||[];setResultRows(rows);
           setOutput(["EMAIL,BUSINESS,WEBSITE,COUNTRY",...rows.map((r:any)=>[r.email,r.business,r.website,r.country].map((v:any)=>'"'+String(v||"").replace(/"/g,'""')+'"').join(","))].join("\n"));
-          setNotice(`Found ${rows.length} unique email address(es) from ${data.sitesVisited||0} websites. ${(data.errors||[]).length?`${data.errors.length} website/page(s) could not be checked.`:""} ${data.message||""}`);
+          setNotice(`Found ${rows.length} unique email address(es) from ${data.sitesVisited||0} websites. ${(data.errors||[]).length?`${data.errors.length} website/page(s) could not be checked. Details: ${(data.errors||[]).slice(0,3).join(" | ")}`:""} ${data.message||""}`);
         }else{
           const urls=input.split(/[\s,]+/).filter(Boolean);
           if(!urls.length)throw new Error("Enter a keyword and country, or paste website URLs.");
