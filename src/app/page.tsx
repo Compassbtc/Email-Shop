@@ -8,7 +8,7 @@ const toolNames:Record<Tool,string>={extract:"Email Extractor",verify:"Email Ver
 export default function Home() {
   const [tool,setTool]=useState<Tool>("extract"),[input,setInput]=useState(""),[output,setOutput]=useState("");
   const [busy,setBusy]=useState(false),[notice,setNotice]=useState(""),[subject,setSubject]=useState(""),[message,setMessage]=useState("");
-  const [consent,setConsent]=useState(false),[fileName,setFileName]=useState("");
+  const [consent,setConsent]=useState(false),[fileName,setFileName]=useState("");\n  const [searchKeyword,setSearchKeyword]=useState(""),[searchCountry,setSearchCountry]=useState("");\n  const [resultRows,setResultRows]=useState<{email:string;website:string;business:string;country:string}[]>([]);
   const [smtp,setSmtp]=useState({host:"",port:"587",username:"",password:"",fromEmail:"",fromName:""});
   const [htmlMode,setHtmlMode]=useState(true),[preview,setPreview]=useState(false);
   const [plainText,setPlainText]=useState("");
@@ -42,17 +42,24 @@ export default function Home() {
         setOutput(`${rows.join("\n")}\n\nUNIQUE DOMAINS (${domains.length})\n${domains.join("\n")}`);
         setNotice(`Sorted ${found.length} unique email address(es) across ${domains.length} domain(s).`);
       }else if(tool==="extract"){
-        const urls=input.split(/[\s,]+/).filter(Boolean);
-        if(!urls.length)throw new Error("Enter at least one website URL.");
-        const all:string[]=[],errors:string[]=[];
-        for(let i=0;i<urls.length;i+=10){
-          const res=await fetch("/api/extract",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({urls:urls.slice(i,i+10)})});
-          const data=await res.json();if(!res.ok)throw new Error(data.error||"Extraction failed.");
-          all.push(...data.emails);errors.push(...(data.errors||[]));
-        }
-        const unique=[...new Set(all)];setOutput(unique.join("\n"));
-        setNotice(`Found ${unique.length} unique email address(es). ${errors.length?`${errors.length} URL(s) could not be processed.`:""}`);
-      }else if(tool==="verify"){
+        if(searchKeyword.trim()&&searchCountry.trim()){
+          const res=await fetch("/api/extract/search",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({keyword:searchKeyword,country:searchCountry})});
+          const data=await res.json();if(!res.ok)throw new Error(data.error||"Search extraction failed.");
+          const rows=data.emails||[];setResultRows(rows);
+          setOutput(["EMAIL,BUSINESS,WEBSITE,COUNTRY",...rows.map((r:any)=>[r.email,r.business,r.website,r.country].map((v:any)=>'"'+String(v||"").replace(/"/g,'""')+'"').join(","))].join("\n"));
+          setNotice(`Found ${rows.length} unique email address(es) from ${data.sitesVisited||0} websites. ${(data.errors||[]).length?`${data.errors.length} website/page(s) could not be checked.`:""} ${data.message||""}`);
+        }else{
+          const urls=input.split(/[\s,]+/).filter(Boolean);
+          if(!urls.length)throw new Error("Enter a keyword and country, or paste website URLs.");
+          const all:string[]=[],errors:string[]=[];
+          for(let i=0;i<urls.length;i+=10){
+            const res=await fetch("/api/extract",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({urls:urls.slice(i,i+10)})});
+            const data=await res.json();if(!res.ok)throw new Error(data.error||"Extraction failed.");
+            all.push(...data.emails);errors.push(...(data.errors||[]));
+          }
+          const unique=[...new Set(all)];setOutput(unique.join("\n"));
+          setNotice(`Found ${unique.length} unique email address(es). ${errors.length?`${errors.length} URL(s) could not be processed.`:""}`);
+        }}else if(tool==="verify"){
         const list=extractEmails(input);if(!list.length)throw new Error("Paste email addresses or upload a file.");
         const all:any[]=[];
         for(let i=0;i<list.length;i+=100){
@@ -75,9 +82,12 @@ export default function Home() {
     }catch(e:any){setNotice(e.message||"Something went wrong.");}
     finally{setBusy(false);}
   }
-  function download(){
-    const blob=new Blob([output],{type:"text/csv;charset=utf-8"}),url=URL.createObjectURL(blob),a=document.createElement("a");
-    a.href=url;a.download=`email-shop-${tool}-results.csv`;a.click();URL.revokeObjectURL(url);
+  function download(format:"csv"|"txt"|"xlsx"="csv"){
+    let blob:Blob;
+    if(format==="xlsx"&&resultRows.length){const sheet=XLSX.utils.json_to_sheet(resultRows);const book=XLSX.utils.book_new();XLSX.utils.book_append_sheet(book,sheet,"Emails");const bytes=XLSX.write(book,{bookType:"xlsx",type:"array"});blob=new Blob([bytes],{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"});}
+    else if(format==="txt"){blob=new Blob([resultRows.length?resultRows.map(r=>r.email).join("\n"):output],{type:"text/plain;charset=utf-8"});}
+    else {blob=new Blob([output],{type:"text/csv;charset=utf-8"});}
+    const url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download=`email-shop-${tool}-results.${format}`;a.click();URL.revokeObjectURL(url);
   }
   const descriptions:Record<Tool,string>={extract:"Find email addresses published on websites you are authorized to inspect.",verify:"Check address syntax, domain and DNS mail records. Mailbox existence cannot be guaranteed.",sort:"Deduplicate and organize email addresses by domain.",send:"Send HTML or plain-text email using your own SMTP account. No registration required."};
   return <main className="shell">
@@ -86,8 +96,10 @@ export default function Home() {
     <section className="workspace">
       <aside className="sidebar"><div className="sideLabel">TOOLS</div>{(["extract","verify","sort","send"] as Tool[]).map((t,i)=><button key={t} className={`nav ${tool===t?"active":""}`} disabled={!enabled[t]} onClick={()=>{setTool(t);setInput("");setOutput("");setNotice("");setFileName("");setSmtp({host:"",port:"587",username:"",password:"",fromEmail:"",fromName:""});setMessage("");setPlainText("");}}><span>{["⌕","✓","☷","➤"][i]}</span>{toolNames[t]}{!enabled[t]?" (Paused)":""}</button>)}<div className="sideNote"><b>Free to use</b><p>No account, subscription or payment required. Fair-use limits help keep the service available.</p></div></aside>
       <section className="panel"><div className="panelHead"><div><div className="eyebrow">EMAIL SHOP / {tool.toUpperCase()}</div><h2>{toolNames[tool]}</h2><p>{descriptions[tool]}</p></div><span className="toolMark">{({extract:"⌕",verify:"✓",sort:"☷",send:"➤"} as Record<Tool,string>)[tool]}</span></div>
-        <label>{tool==="extract"?"Website URLs":tool==="send"?"Recipient email addresses":"Email addresses or text"}</label>
-        <textarea value={input} onChange={e=>setInput(e.target.value)} placeholder={tool==="extract"?"https://example.com\nhttps://another-site.com":"Paste email addresses, a list, or text containing email addresses…"} rows={tool==="send"?4:8}/>
+        {tool==="extract"&&<div className="smtpGrid searchFields"><div><label>Keyword / Business type</label><input value={searchKeyword} onChange={e=>setSearchKeyword(e.target.value)} placeholder="e.g. Real estate companies"/></div><div><label>Country</label><input value={searchCountry} onChange={e=>setSearchCountry(e.target.value)} placeholder="e.g. Nigeria"/></div></div>}
+        <label>{tool==="extract"?"Or paste website URLs (optional)":tool==="send"?"Recipient email addresses":"Email addresses or text"}</label>
+        <textarea value={input} onChange={e=>setInput(e.target.value)} placeholder={tool==="extract"?"https://example.com\nhttps://another-site.com":"Paste email addresses, a list, or text containing email addresses…"} rows={tool==="send"?4:tool==="extract"?4:8}/>
+        {tool==="extract"&&<div className="hint">Keyword + country searches the free Purili web index, then checks up to 10 public websites and selected contact pages. Search coverage depends on the index.</div>}
         <div className="fileRow"><label className="uploadLabel">＋ Upload TXT / CSV / Excel <input type="file" accept=".txt,.csv,.xls,.xlsx" onChange={e=>handleFile(e.target.files?.[0])}/></label><span>{fileName?`Loaded: ${fileName}`:"Maximum file size: 5 MB"}</span></div>
         {tool==="send"&&<><label>Subject</label><input value={subject} onChange={e=>setSubject(e.target.value)} placeholder="Your subject line"/><div className="smtpBox"><h3>Your SMTP settings</h3><p>These details are used only for this session and the current request. They are not saved in EMAIL SHOP.</p>
           <div className="smtpGrid"><div><label>SMTP Host</label><input value={smtp.host} onChange={e=>setSmtp({...smtp,host:e.target.value})} placeholder="smtp.example.com"/></div><div><label>SMTP Port</label><select value={smtp.port} onChange={e=>setSmtp({...smtp,port:e.target.value})}><option value="587">587 – STARTTLS</option><option value="465">465 – SSL/TLS</option></select></div>
@@ -101,7 +113,7 @@ export default function Home() {
         {tool==="extract"&&<div className="hint">Up to 10 URLs per request. Public HTML/text pages only; redirects are blocked.</div>}
         <div className="actions"><button className="primary" onClick={run} disabled={busy}>{busy?"Processing…":tool==="send"?"Send campaign":tool==="extract"?"Extract emails":tool==="verify"?"Verify emails":"Sort emails"} <span>→</span></button><button className="secondary" onClick={()=>{setInput("");setOutput("");setNotice("");setFileName("");setSmtp({host:"",port:"587",username:"",password:"",fromEmail:"",fromName:""});setMessage("");setPlainText("");}}>Clear</button></div>
         {notice&&<div className="notice">{notice}</div>}
-        {output&&<div className="results"><div className="resultTop"><b>Results</b><button className="secondary small" onClick={download}>Download CSV ↓</button></div><pre>{output}</pre></div>}
+        {output&&<div className="results"><div className="resultTop"><b>Results</b><div className="downloadActions"><button className="secondary small" onClick={()=>download("csv")}>CSV ↓</button><button className="secondary small" onClick={()=>download("xlsx")}>Excel ↓</button><button className="secondary small" onClick={()=>download("txt")}>TXT ↓</button></div></div><pre>{output}</pre></div>}
       </section>
     </section>
     <footer><span>© {new Date().getFullYear()} EMAIL SHOP</span><span>Use responsibly · Respect privacy · Honor opt-outs</span></footer>
