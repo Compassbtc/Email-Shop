@@ -65,7 +65,7 @@ export default function Home() {
         const list=extractEmails(input);if(!consent)throw new Error("Confirm that every recipient opted in.");
         if(!list.length)throw new Error("Add recipient email addresses.");
         if(!subject.trim()||!message.trim())throw new Error("Enter a subject and message.");
-        if(list.length>20)throw new Error("Send up to 20 recipients per batch.");
+        if(list.length>100)throw new Error("Send up to 100 recipients per batch.");
         if(!smtp.host||!smtp.username||!smtp.password||!smtp.fromEmail)throw new Error("Complete your SMTP settings first.");
         const res=await fetch("/api/send",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({mode:"send",smtp,recipients:list,subject,html:htmlMode?message:"",text:htmlMode?plainText:message,consent})});
         const data=await res.json();if(!res.ok)throw new Error(data.error||"Sending failed.");
