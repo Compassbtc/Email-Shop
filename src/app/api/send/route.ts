@@ -39,15 +39,22 @@ export async function POST(req: NextRequest) {
   if (!(await isToolEnabled("sender"))) return NextResponse.json({ error: "Email Sender is temporarily disabled." }, { status: 503 });
   if (blocked) return blocked;
   try {
-    const body = await req.json();
-    const { mode, smtp } = body;
-    const smtpTarget = await validateSmtpHost(cleanText(smtp?.host, 253));
-    const port = Number(smtp?.port);
+    const parsed: unknown = await req.json();
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return NextResponse.json({ error: "Invalid request body." }, { status: 400 });
+    }
+    const body = parsed as Record<string, unknown>;
+    const smtp = body.smtp && typeof body.smtp === "object" && !Array.isArray(body.smtp)
+      ? body.smtp as Record<string, unknown>
+      : {};
+    const mode = body.mode;
+    const smtpTarget = await validateSmtpHost(cleanText(smtp.host, 253));
+    const port = Number(smtp.port);
     if (![465, 587].includes(port)) return NextResponse.json({ error: "Use SMTP port 465 (SSL) or 587 (STARTTLS)." }, { status: 400 });
-    const user = cleanText(smtp?.username, 254);
-    const pass = typeof smtp?.password === "string" ? smtp.password : "";
-    const fromEmail = cleanText(smtp?.fromEmail, 254);
-    const fromName = cleanText(smtp?.fromName, 120);
+    const user = cleanText(smtp.username, 254);
+    const pass = typeof smtp.password === "string" ? smtp.password : "";
+    const fromEmail = cleanText(smtp.fromEmail, 254);
+    const fromName = cleanText(smtp.fromName, 120);
     if (!user || !pass || pass.length > 512 || !syntax.test(fromEmail)) return NextResponse.json({ error: "Enter your SMTP username, password and valid sender email." }, { status: 400 });
     const transporter = nodemailer.createTransport({
       // Connect to the vetted IP to prevent a second DNS lookup at connect time.
@@ -70,7 +77,10 @@ export async function POST(req: NextRequest) {
       await transporter.verify();
       if (mode === "test") return NextResponse.json({ ok: true, message: "SMTP connection successful." });
       if (mode !== "send") return NextResponse.json({ error: "Unknown request mode." }, { status: 400 });
-      const recipients = Array.isArray(body.recipients) ? [...new Set(body.recipients.map((x: unknown) => String(x).trim().toLowerCase()))] : [];
+      const recipientValues: unknown[] = Array.isArray(body.recipients) ? body.recipients : [];
+      const recipients: string[] = recipientValues.every((value): value is string => typeof value === "string")
+        ? [...new Set(recipientValues.map((value) => value.trim().toLowerCase()))]
+        : [];
       if (!recipients.length || recipients.length > 100 || recipients.some((e: string) => !syntax.test(e))) return NextResponse.json({ error: "Enter 1–100 valid recipient addresses per batch." }, { status: 400 });
       if (body.consent !== true) return NextResponse.json({ error: "Confirm that every recipient has opted in." }, { status: 400 });
       const subject = cleanText(body.subject, 180);
