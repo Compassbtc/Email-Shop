@@ -18,7 +18,16 @@ export default function Home() {
   const [enabled,setEnabled]=useState<Record<Tool,boolean>>({extract:true,verify:true,sort:true,send:true});
   useEffect(()=>{fetch("/api/tools/status",{cache:"no-store"}).then(r=>r.ok?r.json():null).then(d=>{if(d)setEnabled({extract:d.extractor,verify:d.verifier,sort:d.sorter,send:d.sender});}).catch(()=>{});},[]);
 
-  function extractEmails(text:string){return [...new Set(text.match(emailPattern)||[])].map(e=>e.toLowerCase());}
+  function extractEmails(text:string){
+    const cleaned=text.replace(/u003e(?=[A-Z0-9._%+-]+@)/gi,"").replace(/%20(?=[A-Z0-9._%+-]+@)/gi,"");
+    const placeholders=new Set(["example.com","example.org","example.net","company.com"]);
+    return [...new Set(cleaned.match(emailPattern)||[])].map(e=>e.toLowerCase()).filter(email=>{
+      const domain=email.split("@")[1]||"";
+      if(placeholders.has(domain))return false;
+      if(/\.(png|jpe?g|gif|webp|svg|ico|pdf|css|js)$/i.test(domain))return false;
+      return true;
+    });
+  }
   async function handleFile(file?:File){
     if(!file)return;setNotice("");setFileName(file.name);
     try{
@@ -33,6 +42,11 @@ export default function Home() {
       }else throw new Error("Use a TXT, CSV, XLS or XLSX file.");
       setOutput("");setNotice(`Loaded ${file.name}. Review the data, then run the selected tool.`);
     }catch(e:any){setNotice(e.message);setFileName("");}
+  }
+  async function readApiResponse(res:Response){
+    const body=await res.text();
+    try{return JSON.parse(body);}
+    catch{return {error:res.ok?"The server returned an unexpected response. Please try again.":`Server error (${res.status}). Please try again later.`};}
   }
   async function run(){
     if(!enabled[tool]){setNotice("This tool is temporarily disabled.");return;}
@@ -51,14 +65,14 @@ ${domains.join("\n")}`);
           setExtractProgress({done:0,total:0});
           const headers={"Content-Type":"application/json"};
           const discover=await fetch("/api/extract/search",{method:"POST",headers,body:JSON.stringify({keyword:searchKeyword,country:searchCountry,urls:input.split(/[\s,]+/).filter(Boolean).slice(0,10)})});
-          const plan=await discover.json();if(!discover.ok)throw new Error(plan.error||"Website discovery failed.");
+          const plan=await readApiResponse(discover);if(!discover.ok)throw new Error(plan.error||"Website discovery failed.");
           const candidates=plan.candidates||[];if(!candidates.length)throw new Error(plan.message||"No websites were discovered.");
           setExtractProgress({done:0,total:candidates.length});
           const collected=new Map<string,any>(),errors:string[]=[];let visited=0;
           for(let i=0;i<candidates.length;i+=5){
             const batch=candidates.slice(i,i+5);
             const res=await fetch("/api/extract/search",{method:"POST",headers,body:JSON.stringify({phase:"process",urls:batch.map((x:any)=>x.url),country:searchCountry})});
-            const data=await res.json();if(!res.ok)throw new Error(data.error||"A website batch failed.");
+            const data=await readApiResponse(res);if(!res.ok)throw new Error(data.error||"A website batch failed.");
             for(const row of data.emails||[])if(!collected.has(row.email))collected.set(row.email,row);
             errors.push(...(data.errors||[]));visited+=data.sitesVisited||0;
             setResultRows([...collected.values()]);
@@ -74,7 +88,7 @@ ${domains.join("\n")}`);
           const all:string[]=[],errors:string[]=[];
           for(let i=0;i<urls.length;i+=10){
             const res=await fetch("/api/extract",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({urls:urls.slice(i,i+10)})});
-            const data=await res.json();if(!res.ok)throw new Error(data.error||"Extraction failed.");
+            const data=await readApiResponse(res);if(!res.ok)throw new Error(data.error||"Extraction failed.");
             all.push(...data.emails);errors.push(...(data.errors||[]));
           }
           const unique=[...new Set(all)];setOutput(unique.join("\n"));
@@ -84,7 +98,7 @@ ${domains.join("\n")}`);
         const all:any[]=[];
         for(let i=0;i<list.length;i+=100){
           const res=await fetch("/api/verify",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({emails:list.slice(i,i+100)})});
-          const data=await res.json();if(!res.ok)throw new Error(data.error||"Verification failed.");all.push(...data.results);
+          const data=await readApiResponse(res);if(!res.ok)throw new Error(data.error||"Verification failed.");all.push(...data.results);
         }
         setOutput(["EMAIL,FORMAT,DOMAIN,MX,STATUS",...all.map(r=>[r.email,r.format,r.domain,r.mx,r.status].join(","))].join("\n"));
         setNotice(`Checked ${all.length} addresses. MX checks do not prove that an individual mailbox exists.`);
@@ -95,7 +109,7 @@ ${domains.join("\n")}`);
         
         if(!smtp.host||!smtp.username||!smtp.password||!smtp.fromEmail)throw new Error("Complete your SMTP settings first.");
         const res=await fetch("/api/send",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({mode:"send",smtp,recipients:list,subject,html:htmlMode?message:"",text:htmlMode?plainText:message,consent})});
-        const data=await res.json();if(!res.ok)throw new Error(data.error||"Sending failed.");
+        const data=await readApiResponse(res);if(!res.ok)throw new Error(data.error||"Sending failed.");
         setOutput(["EMAIL,STATUS",...(data.results||[]).map((r:any)=>`${r.email},${r.status}`)].join("\n"));
         setNotice(`Sent: ${data.accepted}. Failed: ${data.failed}. SMTP password cleared from this page.`);setSmtp({...smtp,password:""});
       }
@@ -125,7 +139,7 @@ ${domains.join("\n")}`);
           <div className="smtpGrid"><div><label>SMTP Host</label><input value={smtp.host} onChange={e=>setSmtp({...smtp,host:e.target.value})} placeholder="smtp.example.com"/></div><div><label>SMTP Port</label><select value={smtp.port} onChange={e=>setSmtp({...smtp,port:e.target.value})}><option value="587">587 – STARTTLS</option><option value="465">465 – SSL/TLS</option></select></div>
           <div><label>SMTP Username</label><input autoComplete="off" value={smtp.username} onChange={e=>setSmtp({...smtp,username:e.target.value})} placeholder="Your SMTP username"/></div><div><label>SMTP Password / App Password</label><input type="password" autoComplete="new-password" value={smtp.password} onChange={e=>setSmtp({...smtp,password:e.target.value})} placeholder="SMTP password"/></div>
           <div><label>Sender Email</label><input type="email" value={smtp.fromEmail} onChange={e=>setSmtp({...smtp,fromEmail:e.target.value})} placeholder="you@example.com"/></div><div><label>Sender Name</label><input value={smtp.fromName} onChange={e=>setSmtp({...smtp,fromName:e.target.value})} placeholder="Your name or business"/></div></div>
-          <button type="button" className="secondary" disabled={busy} onClick={async()=>{setBusy(true);setNotice("");try{const r=await fetch("/api/send",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({mode:"test",smtp})});const d=await r.json();if(!r.ok)throw new Error(d.error||"Connection failed");setNotice("SMTP connection successful.");}catch(e:any){setNotice(e.message);}finally{setBusy(false);}}}>Test SMTP connection</button></div>
+          <button type="button" className="secondary" disabled={busy} onClick={async()=>{setBusy(true);setNotice("");try{const r=await fetch("/api/send",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({mode:"test",smtp})});const d=await readApiResponse(r);if(!r.ok)throw new Error(d.error||"Connection failed");setNotice("SMTP connection successful.");}catch(e:any){setNotice(e.message);}finally{setBusy(false);}}}>Test SMTP connection</button></div>
           <label>Message format</label><div className="formatTabs"><button type="button" className={htmlMode?"chosen":""} onClick={()=>setHtmlMode(true)}>HTML email</button><button type="button" className={!htmlMode?"chosen":""} onClick={()=>setHtmlMode(false)}>Plain text</button><button type="button" className="previewBtn" onClick={()=>setPreview(!preview)}>{preview?"Edit message":"Preview"}</button></div>
           {htmlMode?<><label>HTML email content</label><textarea value={message} onChange={e=>setMessage(e.target.value)} rows={9} placeholder="<h1>Hello!</h1><p>Write your HTML email here.</p>"/>{preview&&<div className="htmlPreview"><iframe title="HTML email preview" sandbox="" srcDoc={message}/></div>}<label>Plain-text fallback (optional)</label><textarea value={plainText} onChange={e=>setPlainText(e.target.value)} rows={3} placeholder="Plain-text version for email clients that do not display HTML."/></>:<><label>Message</label><textarea value={message} onChange={e=>setMessage(e.target.value)} rows={7} placeholder="Write your plain-text email…"/></>}
           <label className="consent"><input type="checkbox" checked={consent} onChange={e=>setConsent(e.target.checked)}/> I confirm all recipients opted in and this message includes clear unsubscribe instructions.</label><div className="hint">No fixed recipient quota from EMAIL SHOP. Your SMTP provider's sending limits apply.</div></>}
