@@ -201,7 +201,12 @@ export default {
           } catch (error) {
             const checkpoint = await redis.get<any>(stateKey);
             if (!checkpoint) break;
-            const errors = [...(checkpoint.errors || []), { url: job.urls[i], message: error instanceof Error ? error.message : "Page could not be inspected." }];
+            const messageText = error instanceof Error ? error.message : "Page could not be inspected.";
+            const transient = error instanceof TypeError ||
+              (error instanceof Error && error.name === "AbortError") ||
+              /HTTP (429|500|502|503|504)\\b|timed? ?out|network|fetch failed|temporarily unavailable/i.test(messageText);
+            if (transient) throw error;
+            const errors = [...(checkpoint.errors || []), { url: job.urls[i], message: messageText }];
             await redis.set(stateKey, { ...checkpoint, errors, nextIndex: index + 1, visited: (checkpoint.visited || 0) + 1, status: checkpoint.status === "paused" || checkpoint.status === "cancelled" ? checkpoint.status : "queued", updatedAt: Date.now() }, { ex: 60 * 60 * 24 * 7 });
             if (checkpoint.status === "paused" || checkpoint.status === "cancelled") break;
           }
