@@ -7,7 +7,7 @@ const emailPattern = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
 const toolNames:Record<Tool,string>={extract:"Email Extractor",verify:"Email Verifier",sort:"Email Sorter",send:"Email Sender"};
 export default function Home() {
   const [tool,setTool]=useState<Tool>("extract"),[input,setInput]=useState(""),[output,setOutput]=useState("");
-  const [busy,setBusy]=useState(false),[notice,setNotice]=useState(""),[subject,setSubject]=useState(""),[message,setMessage]=useState("");
+  const [busy,setBusy]=useState(false),[notice,setNotice]=useState(""),[extractProgress,setExtractProgress]=useState({done:0,total:0}),[subject,setSubject]=useState(""),[message,setMessage]=useState("");
   const [consent,setConsent]=useState(false),[fileName,setFileName]=useState("");
   const [searchKeyword,setSearchKeyword]=useState(""),[searchCountry,setSearchCountry]=useState("");
   const [resultRows,setResultRows]=useState<{email:string;website:string;business:string;country:string}[]>([]);
@@ -48,11 +48,26 @@ ${domains.join("\n")}`);
         setNotice(`Sorted ${found.length} unique email address(es) across ${domains.length} domain(s).`);
       }else if(tool==="extract"){
         if(searchKeyword.trim()){
-          const res=await fetch("/api/extract/search",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({keyword:searchKeyword,country:searchCountry,urls:input.split(/[\s,]+/).filter(Boolean).slice(0,10)})});
-          const data=await res.json();if(!res.ok)throw new Error(data.error||"Search extraction failed.");
-          const rows=data.emails||[];setResultRows(rows);
+          setExtractProgress({done:0,total:0});
+          const headers={"Content-Type":"application/json"};
+          const discover=await fetch("/api/extract/search",{method:"POST",headers,body:JSON.stringify({keyword:searchKeyword,country:searchCountry,urls:input.split(/[\\s,]+/).filter(Boolean).slice(0,10)})});
+          const plan=await discover.json();if(!discover.ok)throw new Error(plan.error||"Website discovery failed.");
+          const candidates=plan.candidates||[];if(!candidates.length)throw new Error(plan.message||"No websites were discovered.");
+          setExtractProgress({done:0,total:candidates.length});
+          const collected=new Map<string,any>(),errors:string[]=[];let visited=0;
+          for(let i=0;i<candidates.length;i+=5){
+            const batch=candidates.slice(i,i+5);
+            const res=await fetch("/api/extract/search",{method:"POST",headers,body:JSON.stringify({phase:"process",urls:batch.map((x:any)=>x.url),country:searchCountry})});
+            const data=await res.json();if(!res.ok)throw new Error(data.error||"A website batch failed.");
+            for(const row of data.emails||[])if(!collected.has(row.email))collected.set(row.email,row);
+            errors.push(...(data.errors||[]));visited+=data.sitesVisited||0;
+            setResultRows([...collected.values()]);
+            setExtractProgress({done:Math.min(i+batch.length,candidates.length),total:candidates.length});
+            setNotice(`Checking websites: ${Math.min(i+batch.length,candidates.length)} of ${candidates.length}. Found ${collected.size} unique email(s) so far.`);
+          }
+          const rows=[...collected.values()];setResultRows(rows);
           setOutput(["EMAIL,BUSINESS,WEBSITE,COUNTRY",...rows.map((r:any)=>[r.email,r.business,r.website,r.country].map((v:any)=>'"'+String(v||"").replace(/"/g,'""')+'"').join(","))].join("\n"));
-          setNotice(`Found ${rows.length} unique email address(es) from ${data.sitesVisited||0} websites. ${(data.errors||[]).length?`${data.errors.length} website/page(s) could not be checked. Details: ${(data.errors||[]).slice(0,3).join(" | ")}`:""} ${data.message||""}`);
+          setNotice(`Completed: ${rows.length} unique email(s) from ${visited} accessible websites. ${errors.length?`${errors.length} page(s) could not be checked. ${errors.slice(0,3).join(" | ")}`:""}`);
         }else{
           const urls=input.split(/[\s,]+/).filter(Boolean);
           if(!urls.length)throw new Error("Enter a keyword or domain, or paste website URLs.");
@@ -104,7 +119,7 @@ ${domains.join("\n")}`);
         {tool==="extract"&&<div className="smtpGrid searchFields"><div><label>Keyword / Business type</label><input value={searchKeyword} onChange={e=>setSearchKeyword(e.target.value)} placeholder="e.g. Real estate companies or example.com"/></div><div><label>Country (optional)</label><input value={searchCountry} onChange={e=>setSearchCountry(e.target.value)} placeholder="e.g. Nigeria"/></div></div>}
         <label>{tool==="extract"?"Or paste website URLs (optional)":tool==="send"?"Recipient email addresses":"Email addresses or text"}</label>
         <textarea value={input} onChange={e=>setInput(e.target.value)} placeholder={tool==="extract"?"https://example.com\nhttps://another-site.com":"Paste email addresses, a list, or text containing email addresses…"} rows={tool==="send"?4:tool==="extract"?4:8}/>
-        {tool==="extract"&&<div className="hint">Search the web by business keyword and country, or enter a domain. EMAIL SHOP checks up to 10 websites and one detected contact/about page per website. You can also paste up to 10 extra website URLs below. Search coverage depends on free public indexes.</div>}
+        {tool==="extract"&&<div className="hint">Search up to 100 discovered websites. EMAIL SHOP processes 5 at a time and checks one detected contact/about page per website. You can also add up to 10 manual URLs.</div>}
         <div className="fileRow"><label className="uploadLabel">＋ Upload TXT / CSV / Excel <input type="file" accept=".txt,.csv,.xls,.xlsx" onChange={e=>handleFile(e.target.files?.[0])}/></label><span>{fileName?`Loaded: ${fileName}`:"Maximum file size: 5 MB"}</span></div>
         {tool==="send"&&<><label>Subject</label><input value={subject} onChange={e=>setSubject(e.target.value)} placeholder="Your subject line"/><div className="smtpBox"><h3>Your SMTP settings</h3><p>These details are used only for this session and the current request. They are not saved in EMAIL SHOP.</p>
           <div className="smtpGrid"><div><label>SMTP Host</label><input value={smtp.host} onChange={e=>setSmtp({...smtp,host:e.target.value})} placeholder="smtp.example.com"/></div><div><label>SMTP Port</label><select value={smtp.port} onChange={e=>setSmtp({...smtp,port:e.target.value})}><option value="587">587 – STARTTLS</option><option value="465">465 – SSL/TLS</option></select></div>
@@ -115,9 +130,9 @@ ${domains.join("\n")}`);
           {htmlMode?<><label>HTML email content</label><textarea value={message} onChange={e=>setMessage(e.target.value)} rows={9} placeholder="<h1>Hello!</h1><p>Write your HTML email here.</p>"/>{preview&&<div className="htmlPreview"><iframe title="HTML email preview" sandbox="" srcDoc={message}/></div>}<label>Plain-text fallback (optional)</label><textarea value={plainText} onChange={e=>setPlainText(e.target.value)} rows={3} placeholder="Plain-text version for email clients that do not display HTML."/></>:<><label>Message</label><textarea value={message} onChange={e=>setMessage(e.target.value)} rows={7} placeholder="Write your plain-text email…"/></>}
           <label className="consent"><input type="checkbox" checked={consent} onChange={e=>setConsent(e.target.checked)}/> I confirm all recipients opted in and this message includes clear unsubscribe instructions.</label><div className="hint">No fixed recipient quota from EMAIL SHOP. Your SMTP provider's sending limits apply.</div></>}
         {tool!=="extract"&&tool!=="send"&&<div className="hint">Detected {emails.length} unique email address(es).</div>}
-        {tool==="extract"&&<div className="hint">Up to 10 websites per search, including manually supplied URLs (maximum 10 combined). Public HTML/text pages only; redirects are blocked.</div>}
+        {tool==="extract"&&<div className="hint">Up to 100 discovered websites, processed in batches of 5. One contact/about page per website. Public HTML/text pages only; redirects are blocked.</div>}
         <div className="actions"><button className="primary" onClick={run} disabled={busy}>{busy?"Processing…":tool==="send"?"Send campaign":tool==="extract"?"Extract emails":tool==="verify"?"Verify emails":"Sort emails"} <span>→</span></button><button className="secondary" onClick={()=>{setInput("");setOutput("");setNotice("");setFileName("");setSmtp({host:"",port:"587",username:"",password:"",fromEmail:"",fromName:""});setMessage("");setPlainText("");}}>Clear</button></div>
-        {notice&&<div className="notice">{notice}</div>}
+        {notice&&<div className="notice">{notice}{busy&&extractProgress.total>0&&<div style={{marginTop:10}}><progress value={extractProgress.done} max={extractProgress.total} style={{width:"100%"}}/><small>{extractProgress.done} / {extractProgress.total} websites processed</small></div>}</div>}
         {output&&<div className="results"><div className="resultTop"><b>Results</b><div className="downloadActions"><button className="secondary small" onClick={()=>download("csv")}>CSV ↓</button><button className="secondary small" onClick={()=>download("xlsx")}>Excel ↓</button><button className="secondary small" onClick={()=>download("txt")}>TXT ↓</button></div></div><pre>{output}</pre></div>}
       </section>
     </section>
