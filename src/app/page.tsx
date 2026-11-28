@@ -48,7 +48,7 @@ ${domains.join("\n")}`);
         setNotice(`Sorted ${found.length} unique email address(es) across ${domains.length} domain(s).`);
       }else if(tool==="extract"){
         if(searchKeyword.trim()){
-          const res=await fetch("/api/extract/search",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({keyword:searchKeyword,country:searchCountry,urls:input.split(/[\\s,]+/).filter(Boolean).slice(0,10)})});
+          const res=await fetch("/api/extract/search",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({keyword:searchKeyword,country:searchCountry,urls:input.split(/[\s,]+/).filter(Boolean).slice(0,10)})});
           const data=await res.json();if(!res.ok)throw new Error(data.error||"Search extraction failed.");
           const rows=data.emails||[];setResultRows(rows);
           setOutput(["EMAIL,BUSINESS,WEBSITE,COUNTRY",...rows.map((r:any)=>[r.email,r.business,r.website,r.country].map((v:any)=>'"'+String(v||"").replace(/"/g,'""')+'"').join(","))].join("\n"));
