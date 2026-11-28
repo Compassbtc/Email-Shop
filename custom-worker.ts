@@ -146,7 +146,7 @@ export default {
           if (!latest) { message.ack(); continue; }
           const merged = [...new Set([...(latest.urls || []), ...candidates])].slice(0, 50);
           const remaining = Math.max(0, (latest.discoveryRemaining || 1) - 1);
-          const next = { ...latest, urls: merged, total: merged.length, discoveryRemaining: remaining, status: remaining === 0 && merged.length === 0 ? "completed" : "queued", updatedAt: Date.now() };
+          const next = { ...latest, urls: merged, total: merged.length, discoveredDomains: [...new Set([...(latest.discoveredDomains || []), domain])], discoveryRemaining: remaining, status: remaining === 0 && merged.length === 0 ? "completed" : "queued", updatedAt: Date.now() };
           await redis.set(stateKey, next, { ex: 60 * 60 * 24 * 7 });
           for (let start = (latest.urls || []).length; start < merged.length; start += 5) {
             await env.EXTRACTION_QUEUE.send({ jobId: job.jobId, mode: "pages", urls: merged.slice(start, start + 5), startIndex: start, authorized: true });
