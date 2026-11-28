@@ -41,13 +41,22 @@ export async function POST(req: NextRequest) {
     if (!queue) return NextResponse.json({ error: "Extraction queue is not connected to this Worker yet." }, { status: 503 });
 
     if (body.action === "start") {
-      if (body.authorized !== true) return NextResponse.json({ error: "Confirm that you own or are authorized to inspect every submitted website." }, { status: 400 });
-      if (!Array.isArray(body.urls) || body.urls.length < 1 || body.urls.length > MAX_URLS || !body.urls.every(validSubmittedUrl)) {
-        return NextResponse.json({ error: "Submit 1 to 50 complete HTTP/HTTPS website URLs. Keyword discovery is not supported in background mode." }, { status: 400 });
+      if (body.authorized !== true) return NextResponse.json({ error: "Confirm that you own or are authorized to inspect every approved website domain." }, { status: 400 });
+      if (!Array.isArray(body.approvedDomains) || body.approvedDomains.length < 1 || body.approvedDomains.length > 50 ||
+          !body.approvedDomains.every((value: unknown) => typeof value === "string" && /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/i.test(value))) {
+        return NextResponse.json({ error: "Submit 1 to 50 valid approved domains." }, { status: 400 });
       }
-      const urls = [...new Set(body.urls.map((url: string) => new URL(url).toString()))];
+      const approvedDomains = [...new Set(body.approvedDomains.map((value: string) => value.toLowerCase().replace(/^www\./, "")))];
+      if (!Array.isArray(body.urls) || body.urls.length < 1 || body.urls.length > MAX_URLS || !body.urls.every(validSubmittedUrl)) {
+        return NextResponse.json({ error: "Submit 1 to 50 matching pages found on your approved domains." }, { status: 400 });
+      }
+      const urls = [...new Set(body.urls.map((raw: string) => new URL(raw).toString()))];
+      if (!urls.every((raw: string) => {
+        const host = new URL(raw).hostname.toLowerCase().replace(/^www\./, "");
+        return approvedDomains.some((domain: string) => host === domain || host.endsWith("." + domain));
+      })) return NextResponse.json({ error: "A discovered page is outside your approved domain list." }, { status: 400 });
       const jobId = crypto.randomUUID();
-      const state = { id: jobId, status: "queued", urls, total: urls.length, nextIndex: 0, visited: 0, rows: [], errors: [], createdAt: Date.now(), updatedAt: Date.now(), authorized: true };
+      const state = { id: jobId, status: "queued", urls, approvedDomains, total: urls.length, nextIndex: 0, visited: 0, rows: [], errors: [], createdAt: Date.now(), updatedAt: Date.now(), authorized: true };
       await redis.set(KEY + jobId, state, { ex: 60 * 60 * 24 * 7 });
       try { await enqueueRemaining(jobId, state, queue); }
       catch (error) {
