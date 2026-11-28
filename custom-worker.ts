@@ -81,11 +81,11 @@ export default {
       const stateKey = "email-shop:extract:job:" + job.jobId;
       try {
         const state = await redis.get<any>(stateKey);
-        if (!state || state.status === "cancelled" || state.status === "paused") { message.ack(); continue; }
+        if (!state || state.status === "cancelled" || state.status === "paused" || state.status === "failed") { message.ack(); continue; }
         for (let i = 0; i < job.urls.length; i++) {
           const index = job.startIndex + i;
           const latest = await redis.get<any>(stateKey);
-          if (!latest || latest.status === "cancelled" || latest.status === "paused") break;
+          if (!latest || latest.status === "cancelled" || latest.status === "paused" || latest.status === "failed") break;
           if (index < (latest.nextIndex || 0)) continue;
           try {
             const result = await inspectUrl(job.urls[i]);
@@ -93,8 +93,8 @@ export default {
             if (!checkpoint) break;
             const rows = new Map<string, ExtractedRow>((checkpoint.rows || []).map((row: ExtractedRow) => [row.email, row]));
             for (const row of result.rows) if (!rows.has(row.email)) rows.set(row.email, row);
-            await redis.set(stateKey, { ...checkpoint, rows: [...rows.values()], nextIndex: index + 1, visited: (checkpoint.visited || 0) + 1, status: checkpoint.status === "paused" || checkpoint.status === "cancelled" ? checkpoint.status : "queued", updatedAt: Date.now() }, { ex: 60 * 60 * 24 * 7 });
-            if (checkpoint.status === "paused" || checkpoint.status === "cancelled") break;
+            await redis.set(stateKey, { ...checkpoint, rows: [...rows.values()], nextIndex: index + 1, visited: (checkpoint.visited || 0) + 1, status: checkpoint.status === "paused" || checkpoint.status === "cancelled" || checkpoint.status === "failed" ? checkpoint.status : "queued", updatedAt: Date.now() }, { ex: 60 * 60 * 24 * 7 });
+            if (checkpoint.status === "paused" || checkpoint.status === "cancelled" || checkpoint.status === "failed") break;
           } catch (error) {
             const checkpoint = await redis.get<any>(stateKey);
             if (!checkpoint) break;
@@ -104,7 +104,7 @@ export default {
           }
         }
         const finalState = await redis.get<any>(stateKey);
-        if (finalState && finalState.status !== "paused" && finalState.status !== "cancelled") {
+        if (finalState && finalState.status !== "paused" && finalState.status !== "cancelled" && finalState.status !== "failed") {
           const completed = Math.min(finalState.nextIndex || 0, finalState.total || 0);
           await redis.set(stateKey, { ...finalState, status: completed >= finalState.total ? "completed" : "queued", updatedAt: Date.now() }, { ex: 60 * 60 * 24 * 7 });
         }
