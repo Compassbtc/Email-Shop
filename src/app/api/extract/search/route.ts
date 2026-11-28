@@ -11,7 +11,7 @@ const excludedMailboxDomains = new Set([
 ]);
 const contactPath = /contact|about|team|staff|impressum|reach-us/i;
 const MAX_SITES = 1000;
-const BATCH_SIZE = 1;
+const BATCH_SIZE = 5;
 type SearchResult = { title: string; url: string };
 
 function decodeHtml(value: string) {
@@ -102,58 +102,42 @@ function parseSearchResults(html: string): SearchResult[] {
   return results;
 }
 
-async function searchFreeSerp(query: string): Promise<SearchResult[]> {
-  const results: SearchResult[] = [];
-  const seenHosts = new Set<string>();
-  // FreeSerp Main supports 100 results per page and offsets up to 10,000.
-  // Fetch ten pages to build a maximum 1,000-site candidate list.
-  for (let from = 0; from < MAX_SITES; from += 100) {
-    const endpoint = new URL("https://freeserp.ai/api.php");
-    endpoint.searchParams.set("index", "sites");
-    endpoint.searchParams.set("q", query);
-    endpoint.searchParams.set("size", "100");
-    endpoint.searchParams.set("from", String(from));
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 12000);
-    try {
-      const response = await fetch(endpoint, {
-        signal: controller.signal,
-        cache: "no-store",
-        headers: { "Accept": "application/json", "User-Agent": "EMAIL-SHOP/1.0 (public email discovery)" },
-      });
-      if (!response.ok) throw new Error("FreeSerp search returned HTTP " + response.status);
-      const data: unknown = await response.json();
-      if (!data || typeof data !== "object" || !Array.isArray((data as { results?: unknown }).results)) {
-        throw new Error("FreeSerp returned an unexpected search response.");
-      }
-      const rawResults = (data as { results: unknown[] }).results;
-      for (const raw of rawResults) {
-        if (!raw || typeof raw !== "object") continue;
-        const item = raw as { url?: unknown; domain?: unknown; title?: unknown };
-        const rawUrl = typeof item.url === "string" ? item.url
-          : typeof item.domain === "string" ? "https://" + item.domain : "";
-        if (!rawUrl) continue;
-        try {
-          const target = new URL(rawUrl);
-          if (!["http:", "https:"].includes(target.protocol)) continue;
-          const host = target.hostname.toLowerCase().replace(/^www\./, "");
-          if (seenHosts.has(host)) continue;
-          seenHosts.add(host);
-          const title = typeof item.title === "string" && item.title.trim() ? item.title.trim() : host;
-          results.push({ title: title.slice(0, 180), url: target.toString() });
-          if (results.length >= MAX_SITES) break;
-        } catch { /* Ignore malformed search results. */ }
-      }
-      if (results.length >= MAX_SITES || rawResults.length < 100) break;
-    } catch (error: unknown) {
-      // Keep completed pages if the upstream search service fails partway through pagination.
-      if (results.length) return results;
-      throw error;
-    } finally {
-      clearTimeout(timer);
+async function searchFreeSerp(query: string, offset: number): Promise<{ results: SearchResult[]; hasMore: boolean }> {
+  const endpoint = new URL("https://freeserp.ai/api.php");
+  endpoint.searchParams.set("index", "sites");
+  endpoint.searchParams.set("q", query);
+  endpoint.searchParams.set("size", "100");
+  endpoint.searchParams.set("from", String(offset));
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 10000);
+  try {
+    const response = await fetch(endpoint, { signal: controller.signal, cache: "no-store",
+      headers: { "Accept": "application/json", "User-Agent": "EMAIL-SHOP/1.0 (public email discovery)" } });
+    if (!response.ok) throw new Error("FreeSerp search returned HTTP " + response.status);
+    const data: unknown = await response.json();
+    if (!data || typeof data !== "object" || !Array.isArray((data as { results?: unknown }).results)) {
+      throw new Error("FreeSerp returned an unexpected search response.");
     }
-  }
-  return results;
+    const rawResults = (data as { results: unknown[] }).results;
+    const results: SearchResult[] = [];
+    const seenHosts = new Set<string>();
+    for (const raw of rawResults) {
+      if (!raw || typeof raw !== "object") continue;
+      const item = raw as { url?: unknown; domain?: unknown; title?: unknown };
+      const rawUrl = typeof item.url === "string" ? item.url : typeof item.domain === "string" ? "https://" + item.domain : "";
+      if (!rawUrl) continue;
+      try {
+        const target = new URL(rawUrl);
+        if (!["http:", "https:"].includes(target.protocol)) continue;
+        const host = target.hostname.toLowerCase().replace(/^www\./, "");
+        if (seenHosts.has(host)) continue;
+        seenHosts.add(host);
+        const title = typeof item.title === "string" && item.title.trim() ? item.title.trim() : host;
+        results.push({ title: title.slice(0, 180), url: target.toString() });
+      } catch { /* Ignore malformed search results. */ }
+    }
+    return { results, hasMore: rawResults.length >= 100 && offset + 100 < MAX_SITES };
+  } finally { clearTimeout(timer); }
 }
 async function searchDuckDuckGo(query: string): Promise<SearchResult[]> {
   const endpoints = [
@@ -180,16 +164,17 @@ async function searchDuckDuckGo(query: string): Promise<SearchResult[]> {
   return [];
 }
 
-async function searchWeb(query: string): Promise<SearchResult[]> {
+async function searchWeb(query: string, offset: number): Promise<{ results: SearchResult[]; hasMore: boolean }> {
+  if (offset > 0) return searchFreeSerp(query, offset);
   let primaryError = "FreeSerp did not return matching websites.";
   try {
-    const results = await searchFreeSerp(query);
-    if (results.length) return results;
+    const primary = await searchFreeSerp(query, 0);
+    if (primary.results.length) return primary;
   } catch (error: unknown) {
     primaryError = error instanceof Error ? error.message : primaryError;
   }
   const backup = await searchDuckDuckGo(query);
-  if (backup.length) return backup;
+  if (backup.length) return { results: backup, hasMore: false };
   throw new Error(primaryError + " The backup search source also returned no readable results. Try a more specific keyword or enter a domain directly.");
 }
 
@@ -230,17 +215,21 @@ export async function POST(req: NextRequest) {
     }
     const keyword = typeof body.keyword === "string" ? body.keyword.trim().slice(0, 100) : "";
     const country = typeof body.country === "string" ? body.country.trim().slice(0, 80) : "";
+    const offset = Number.isInteger(body.offset) ? Math.max(0, Math.min(900, body.offset)) : 0;
     if (!keyword || keyword.length < 2) return NextResponse.json({ error: "Enter a keyword or domain with at least 2 characters." }, { status: 400 });
     const directDomain = /^(https?:\/\/)?([a-z0-9-]+\.)+[a-z]{2,}([\/\?#].*)?$/i.test(keyword);
-    const suppliedUrls = Array.isArray(body.urls)
+    const suppliedUrls = offset === 0 && Array.isArray(body.urls)
       ? body.urls.slice(0, 10).filter((value: unknown): value is string => typeof value === "string" && value.trim().length > 0)
       : [];
     let discovered: SearchResult[] = [];
+    let hasMore = false;
     if (directDomain) {
-      discovered = [{ title: keyword, url: /^https?:\/\//i.test(keyword) ? keyword : "https://" + keyword }];
+      discovered = offset === 0 ? [{ title: keyword, url: /^https?:\/\//i.test(keyword) ? keyword : "https://" + keyword }] : [];
     } else {
       try {
-        discovered = await searchWeb([keyword, country, "business company contact email"].filter(Boolean).join(" "));
+        const page = await searchWeb([keyword, country, "business company contact email"].filter(Boolean).join(" "), offset);
+        discovered = page.results;
+        hasMore = page.hasMore;
       } catch (error: unknown) {
         if (!suppliedUrls.length) throw error;
       }
@@ -255,12 +244,8 @@ export async function POST(req: NextRequest) {
         return true;
       } catch { return false; }
     }).slice(0, MAX_SITES);
-    if (!candidates.length) {
-      await recordEvent("extract_search", { keyword, country, sites: 0, found: 0 });
-      return NextResponse.json({ candidates: [], totalCandidates: 0, batchSize: BATCH_SIZE, message: "No matching websites were returned by the free search source. Try a more specific keyword or enter a domain." });
-    }
-    await recordEvent("extract_discovery", { keyword, country, candidates: candidates.length });
-    return NextResponse.json({ candidates, totalCandidates: candidates.length, batchSize: BATCH_SIZE });
+    await recordEvent("extract_discovery_page", { keyword, country, offset, candidates: candidates.length });
+    return NextResponse.json({ candidates, offset, nextOffset: hasMore ? offset + 100 : null, hasMore, batchSize: BATCH_SIZE });
   } catch (error: unknown) {
     return NextResponse.json({ error: error instanceof Error ? error.message : "Search extraction failed." }, { status: 502 });
   }
