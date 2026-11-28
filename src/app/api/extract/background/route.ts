@@ -24,7 +24,7 @@ async function enqueueRemaining(jobId: string, state: any, queue: any) {
   for (let start = state.nextIndex || 0; start < state.urls.length; start += 5) {
     await queue.send({ jobId, urls: state.urls.slice(start, start + 5), startIndex: start, authorized: true });
   }
-  await getRedis()!.set(KEY + jobId, { ...state, status: "queued", updatedAt: Date.now() });
+  await getRedis()!.set(KEY + jobId, { ...state, status: "queued", updatedAt: Date.now() }, { ex: 60 * 60 * 24 * 7 });
 }
 
 export async function POST(req: NextRequest) {
