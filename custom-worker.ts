@@ -15,6 +15,8 @@ type ExtractedRow = { email: string; website: string; business: string; country?
 const EMAIL_RE = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
 const EXCLUDED = new Set(["gmail.com","googlemail.com","outlook.com","outlook.co.uk","hotmail.com","hotmail.co.uk","live.com","live.co.uk","msn.com"]);
 const MAX_PAGE_BYTES = 450_000;
+const MAX_BACKGROUND_PAGES = 1000;
+const DISCOVERY_RESULTS_PER_DOMAIN = 100;
 
 async function robotsPermit(url: URL): Promise<boolean> {
   const robotsUrl = new URL("/robots.txt", url.origin);
@@ -140,11 +142,11 @@ export default {
               if (!["http:", "https:"].includes(url.protocol) || !(host === domain || host.endsWith("." + domain))) continue;
               url.hash = ""; candidates.add(url.toString());
             } catch { /* Ignore malformed provider results. */ }
-            if (candidates.size >= 50) break;
+            if (candidates.size >= DISCOVERY_RESULTS_PER_DOMAIN) break;
           }
           const latest = await redis.get<any>(stateKey);
           if (!latest) { message.ack(); continue; }
-          const merged = [...new Set([...(latest.urls || []), ...candidates])].slice(0, 50);
+          const merged = [...new Set([...(latest.urls || []), ...candidates])].slice(0, MAX_BACKGROUND_PAGES);
           const remaining = Math.max(0, (latest.discoveryRemaining || 1) - 1);
           const next = { ...latest, urls: merged, total: merged.length, discoveredDomains: [...new Set([...(latest.discoveredDomains || []), domain])], discoveryRemaining: remaining, status: remaining === 0 && merged.length === 0 ? "completed" : "queued", updatedAt: Date.now() };
           for (let start = (latest.urls || []).length; start < merged.length; start += 5) {
