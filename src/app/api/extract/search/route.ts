@@ -207,13 +207,13 @@ export async function POST(req: NextRequest) {
     const keyword = typeof body.keyword === "string" ? body.keyword.trim().slice(0, 100) : "";
     const country = typeof body.country === "string" ? body.country.trim().slice(0, 80) : "";
     if (!keyword || keyword.length < 2) return NextResponse.json({ error: "Enter a keyword or domain with at least 2 characters." }, { status: 400 });
-    const directDomain = /^(https?:\\/\\/)?([a-z0-9-]+\\.)+[a-z]{2,}([\\/\\?#].*)?$/i.test(keyword);
+    const directDomain = /^(https?:\/\/)?([a-z0-9-]+\.)+[a-z]{2,}([\/\?#].*)?$/i.test(keyword);
     const suppliedUrls = Array.isArray(body.urls)
       ? body.urls.slice(0, 10).filter((value: unknown): value is string => typeof value === "string" && value.trim().length > 0)
       : [];
     let discovered: SearchResult[] = [];
     if (directDomain) {
-      discovered = [{ title: keyword, url: /^https?:\\/\\//i.test(keyword) ? keyword : "https://" + keyword }];
+      discovered = [{ title: keyword, url: /^https?:\/\//i.test(keyword) ? keyword : "https://" + keyword }];
     } else {
       try {
         discovered = await searchWeb([keyword, country, "business company contact email"].filter(Boolean).join(" "));
@@ -225,7 +225,7 @@ export async function POST(req: NextRequest) {
     const seenHosts = new Set<string>();
     const candidates = [...supplied, ...discovered].filter((item) => {
       try {
-        const host = new URL(item.url).hostname.toLowerCase().replace(/^www\\./, "");
+        const host = new URL(item.url).hostname.toLowerCase().replace(/^www\./, "");
         if (seenHosts.has(host)) return false;
         seenHosts.add(host);
         return true;
