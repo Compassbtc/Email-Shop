@@ -60,7 +60,8 @@ export async function POST(req: NextRequest) {
           const domain = normalized.split("@")[1] || "";
           if (["example.com", "example.org", "example.net", "company.com"].includes(domain)) continue;
           if (/\.(png|jpe?g|gif|webp|svg|ico|pdf|css|js)$/i.test(domain)) continue;
-        for (const email of emails) { const normalized = email.toLowerCase(); if (!excludedMailboxDomains.has(normalized.split("@")[1] || "")) found.add(normalized); }
+          if (excludedMailboxDomains.has(domain)) continue;
+          found.add(normalized);
         }
       } catch (error: any) {
         errors.push(`${String(raw).slice(0, 180)}: ${error.message || "Could not fetch"}`);
