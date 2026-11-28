@@ -6,7 +6,7 @@ import { guard } from "@/lib/api";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 const KEY = "email-shop:extract:job:";
-const MAX_URLS = 50;
+const MAX_URLS = 1000;
 
 function validSubmittedUrl(value: unknown): value is string {
   if (typeof value !== "string" || value.length > 2048) return false;
