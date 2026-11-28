@@ -3,7 +3,7 @@ import { default as openNextHandler } from "./.open-next/worker.js";
 import { Redis } from "@upstash/redis";
 import { assertPublicHttpUrl } from "./src/lib/security";
 
-type ExtractionQueueJob = { jobId: string; urls: string[]; startIndex: number; authorized: true };
+type ExtractionQueueJob = { jobId: string; mode?: "discover" | "pages"; domain?: string; keyword?: string; country?: string; urls?: string[]; startIndex?: number; authorized: true };
 type QueueMessage = { body: ExtractionQueueJob; ack(): void; retry(options?: { delaySeconds?: number }): void };
 type QueueBatch = { queue: string; messages: QueueMessage[] };
 interface Env {
@@ -109,11 +109,56 @@ export default {
     }
     for (const message of batch.messages) {
       const job = message.body;
-      if (!job || job.authorized !== true || typeof job.jobId !== "string" || !Array.isArray(job.urls) || job.urls.length < 1 || job.urls.length > 5 || !Number.isInteger(job.startIndex)) {
-        message.ack();
+      if (!job || job.authorized !== true || typeof job.jobId !== "string") { message.ack(); continue; }
+      const stateKey = "email-shop:extract:job:" + job.jobId;
+      if (job.mode === "discover") {
+        try {
+          const state = await redis.get<any>(stateKey);
+          if (!state || state.status === "cancelled" || state.status === "paused" || state.status === "failed") { message.ack(); continue; }
+          const domain = String(job.domain || "").toLowerCase();
+          if (!state.approvedDomains?.includes(domain) || typeof job.keyword !== "string") { message.ack(); continue; }
+          const query = ["site:" + domain, job.keyword, job.country || ""].filter(Boolean).join(" ");
+          const endpoint = new URL("https://freeserp.ai/api.php");
+          endpoint.searchParams.set("index", "sites"); endpoint.searchParams.set("q", query);
+          endpoint.searchParams.set("size", "100"); endpoint.searchParams.set("from", "0");
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), 10000);
+          let data: any;
+          try {
+            const response = await fetch(endpoint, { signal: controller.signal, headers: { "Accept": "application/json", "User-Agent": "EMAIL-SHOP/1.0 (authorized domain search)" } });
+            if (!response.ok) throw new Error("Search provider returned HTTP " + response.status);
+            data = await response.json();
+          } finally { clearTimeout(timer); }
+          if (!Array.isArray(data?.results)) throw new Error("Search provider returned an unexpected response.");
+          const candidates = new Set<string>();
+          for (const item of data.results) {
+            const raw = typeof item?.url === "string" ? item.url : typeof item?.domain === "string" ? "https://" + item.domain : "";
+            if (!raw) continue;
+            try {
+              const url = new URL(raw);
+              const host = url.hostname.toLowerCase().replace(/^www[.]/, "");
+              if (!["http:", "https:"].includes(url.protocol) || !(host === domain || host.endsWith("." + domain))) continue;
+              url.hash = ""; candidates.add(url.toString());
+            } catch { /* Ignore malformed provider results. */ }
+            if (candidates.size >= 50) break;
+          }
+          const latest = await redis.get<any>(stateKey);
+          if (!latest) { message.ack(); continue; }
+          const merged = [...new Set([...(latest.urls || []), ...candidates])].slice(0, 50);
+          const remaining = Math.max(0, (latest.discoveryRemaining || 1) - 1);
+          const next = { ...latest, urls: merged, total: merged.length, discoveryRemaining: remaining, status: remaining === 0 && merged.length === 0 ? "completed" : "queued", updatedAt: Date.now() };
+          await redis.set(stateKey, next, { ex: 60 * 60 * 24 * 7 });
+          for (let start = (latest.urls || []).length; start < merged.length; start += 5) {
+            await env.EXTRACTION_QUEUE.send({ jobId: job.jobId, mode: "pages", urls: merged.slice(start, start + 5), startIndex: start, authorized: true });
+          }
+          message.ack();
+        } catch (error) {
+          console.error("EMAIL SHOP background keyword discovery failed", error);
+          message.retry({ delaySeconds: 30 });
+        }
         continue;
       }
-      const stateKey = "email-shop:extract:job:" + job.jobId;
+      if (job.mode !== "pages" || !Array.isArray(job.urls) || job.urls.length < 1 || job.urls.length > 5 || !Number.isInteger(job.startIndex)) { message.ack(); continue; }
       try {
         const state = await redis.get<any>(stateKey);
         if (!state || state.status === "cancelled" || state.status === "paused" || state.status === "failed") { message.ack(); continue; }
