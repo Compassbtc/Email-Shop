@@ -14,7 +14,13 @@ export default function Home() {
   const [smtp,setSmtp]=useState({host:"",port:"587",username:"",password:"",fromEmail:"",fromName:""});
   const [htmlMode,setHtmlMode]=useState(true),[preview,setPreview]=useState(false);
   const [plainText,setPlainText]=useState("");
-  const emails=useMemo(()=>[...new Set(input.match(emailPattern)||[])].map(x=>x.toLowerCase()),[input]);
+  const emails=useMemo(()=>{
+    const cleaned=input.replace(/u003e(?=[A-Z0-9._%+-]+@)/gi,"").replace(/%20(?=[A-Z0-9._%+-]+@)/gi,"");
+    return [...new Set(cleaned.match(emailPattern)||[])].map(x=>x.toLowerCase()).filter(email=>{
+      const domain=email.split("@")[1]||"";
+      return !["example.com","example.org","example.net","company.com"].includes(domain)&&!(/\.(png|jpe?g|gif|webp|svg|ico|pdf|css|js)$/i.test(domain));
+    });
+  },[input]);
   const [enabled,setEnabled]=useState<Record<Tool,boolean>>({extract:true,verify:true,sort:true,send:true});
   useEffect(()=>{fetch("/api/tools/status",{cache:"no-store"}).then(r=>r.ok?r.json():null).then(d=>{if(d)setEnabled({extract:d.extractor,verify:d.verifier,sort:d.sorter,send:d.sender});}).catch(()=>{});},[]);
 
