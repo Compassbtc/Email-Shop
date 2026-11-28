@@ -7,7 +7,7 @@ export const runtime = "nodejs";
 const emailRe = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
 const contactPath = /contact|about|team|staff|impressum|reach-us/i;
 const MAX_SITES = 1000;
-const BATCH_SIZE = 5;
+const BATCH_SIZE = 1;
 type SearchResult = { title: string; url: string };
 
 function decodeHtml(value: string) {
@@ -44,13 +44,18 @@ async function fetchPublicPage(rawUrl: string) {
       const part = await reader.read();
       if (part.done) break;
       total += part.value.byteLength;
-      if (total > 900000) { await reader.cancel(); throw new Error("Page is larger than the 900 KB limit"); }
+      if (total > 450000) { await reader.cancel(); throw new Error("Page is larger than the 450 KB limit"); }
       chunks.push(part.value);
     }
     const bytes = new Uint8Array(total); let offset = 0;
     for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.length; }
     return { url, html: new TextDecoder().decode(bytes) };
   } finally { clearTimeout(timer); }
+}
+function searchableHtml(html: string) {
+  // Large inline scripts, styles and SVG markup rarely contain useful contact addresses.
+  // Remove them before email matching to keep CPU use low on Cloudflare Free.
+  return html.replace(/<(script|style|noscript|svg|template)\\b[^>]*>[\\s\\S]*?<\\/\\1\\s*>/gi, " ").replace(/<!--[\\s\\S]*?-->/g, " ");
 }
 function contactLinks(html: string, base: URL) {
   const links = new Set<string>();
@@ -203,11 +208,11 @@ export async function POST(req: NextRequest) {
               found.set(email, { email, website: page.url.origin, business: page.url.hostname, country: typeof body.country === "string" ? body.country.slice(0, 80) : "" });
             }
           };
-          add(page.html);
+          add(searchableHtml(page.html));
           for (const contact of contactLinks(page.html, page.url)) {
             try {
               const contactPage = await fetchPublicPage(contact);
-              add(contactPage.html);
+              add(searchableHtml(contactPage.html));
             } catch (error: unknown) {
               errors.push(contact + ": " + (error instanceof Error ? error.message : "contact page unavailable"));
             }
