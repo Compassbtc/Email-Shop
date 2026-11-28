@@ -5,6 +5,10 @@ import { recordEvent, isToolEnabled } from "@/lib/limits";
 
 export const runtime = "nodejs";
 const emailRe = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
+const excludedMailboxDomains = new Set([
+  "gmail.com", "googlemail.com", "outlook.com", "outlook.co.uk",
+  "hotmail.com", "hotmail.co.uk", "live.com", "live.co.uk", "msn.com",
+]);
 const contactPath = /contact|about|team|staff|impressum|reach-us/i;
 const MAX_SITES = 1000;
 const BATCH_SIZE = 1;
@@ -19,6 +23,7 @@ function emailsIn(value: string) {
   return [...new Set((cleaned.match(emailRe) || []).map((email) => email.toLowerCase()))]
     .filter((email) => {
       const domain = email.split("@")[1] || "";
+      if (excludedMailboxDomains.has(domain)) return false;
       if (["example.com", "example.org", "example.net", "company.com"].includes(domain)) return false;
       return !/\.(png|jpe?g|gif|webp|svg|ico|pdf|css|js)$/i.test(domain);
     });
