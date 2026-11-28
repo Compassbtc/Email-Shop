@@ -7,12 +7,7 @@ type ExtractionQueueJob = { jobId: string; urls: string[]; startIndex: number; a
 type QueueMessage = { body: ExtractionQueueJob; ack(): void; retry(options?: { delaySeconds?: number }): void };
 type QueueBatch = { queue: string; messages: QueueMessage[] };
 interface Env {
-  EXTRACTION_QUEUE: Queue<{
-    jobId: string;
-    urls: string[];
-    startIndex: number;
-    authorized: true;
-  }>;
+  EXTRACTION_QUEUE: { send(message: ExtractionQueueJob): Promise<void> };
   UPSTASH_REDIS_REST_URL: string;
   UPSTASH_REDIS_REST_TOKEN: string;
 }
