@@ -21,6 +21,7 @@ export default function Home() {
   const [consent,setConsent]=useState(false),[fileName,setFileName]=useState("");
   const [searchKeyword,setSearchKeyword]=useState(""),[searchCountry,setSearchCountry]=useState("");
   const [resultRows,setResultRows]=useState<{email:string;website:string;business:string;country:string}[]>([]);
+  const [sortRows,setSortRows]=useState<{email:string;domain:string}[]>([]);
   const [savedExtractJob,setSavedExtractJob]=useState<SavedExtractJob|null>(null);
   const [savedExtractCollection,setSavedExtractCollection]=useState<SavedExtractCollection|null>(null);
   const [smtp,setSmtp]=useState({host:"",port:"587",username:"",password:"",fromEmail:"",fromName:""});
@@ -128,13 +129,14 @@ export default function Home() {
         const personalProviderDomains=new Set(["gmail.com","googlemail.com","outlook.com","outlook.co.uk","hotmail.com","hotmail.co.uk","live.com","live.co.uk","msn.com"]);
         const found=all.filter(e=>!personalProviderDomains.has(e.split("@")[1].toLowerCase()));
         const removed=all.length-found.length;
-        const domains=[...new Set(found.map(e=>e.split("@")[1]))].sort();
-        const rows=["EMAIL,DOMAIN",...found.sort().map(e=>`${e},${e.split("@")[1]}`)];
-        setOutput(`${rows.join("\n")}
-
-UNIQUE DOMAINS (${domains.length})
-${domains.join("\n")}`);
-        setNotice(`Sorted ${found.length} email address(es) across ${domains.length} domains. Removed ${removed} Gmail/Outlook-family address(es).`);
+        const grouped=new Map<string,string[]>();
+        for(const email of found){const domain=email.split("@")[1].toLowerCase();if(!grouped.has(domain))grouped.set(domain,[]);grouped.get(domain)!.push(email);}
+        const domains=[...grouped.keys()].sort();
+        const sortedRows=domains.flatMap(domain=>grouped.get(domain)!.sort().map(email=>({email,domain})));
+        setSortRows(sortedRows);
+        const groupedOutput=domains.map(domain=>`DOMAIN: ${domain}\n${grouped.get(domain)!.sort().join("\n")}`).join("\n\n");
+        setOutput(groupedOutput);
+        setNotice(`Grouped ${found.length} email address(es) into ${domains.length} domain group(s). Removed ${removed} Gmail/Outlook-family address(es), including Hotmail.`);
       }else if(tool==="extract"){
         if(searchKeyword.trim()){
           setExtractProgress({done:0,total:0});
@@ -187,8 +189,10 @@ ${domains.join("\n")}`);
   }
   function download(format:"csv"|"txt"|"xlsx"="csv"){
     let blob:Blob;
-    if(format==="xlsx"&&resultRows.length){const sheet=XLSX.utils.json_to_sheet(resultRows);const book=XLSX.utils.book_new();XLSX.utils.book_append_sheet(book,sheet,"Emails");const bytes=XLSX.write(book,{bookType:"xlsx",type:"array"});blob=new Blob([bytes],{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"});}
-    else if(format==="txt"){blob=new Blob([resultRows.length?resultRows.map(r=>r.email).join("\n"):output],{type:"text/plain;charset=utf-8"});}
+    if(format==="xlsx"&&tool==="sort"&&sortRows.length){const sheet=XLSX.utils.json_to_sheet(sortRows);const book=XLSX.utils.book_new();XLSX.utils.book_append_sheet(book,sheet,"By domain");const bytes=XLSX.write(book,{bookType:"xlsx",type:"array"});blob=new Blob([bytes],{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"});}
+    else if(format==="xlsx"&&resultRows.length){const sheet=XLSX.utils.json_to_sheet(resultRows);const book=XLSX.utils.book_new();XLSX.utils.book_append_sheet(book,sheet,"Emails");const bytes=XLSX.write(book,{bookType:"xlsx",type:"array"});blob=new Blob([bytes],{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"});}
+    else if(format==="txt"){blob=new Blob([tool==="sort"?output:(resultRows.length?resultRows.map(r=>r.email).join("\n"):output)],{type:"text/plain;charset=utf-8"});}
+    else if(tool==="sort"&&sortRows.length){const csvCell=(v:string)=>'"'+String(v).replace(/"/g,'""')+'"';blob=new Blob([["EMAIL,DOMAIN",...sortRows.map(r=>`${csvCell(r.email)},${csvCell(r.domain)}`)].join("\n")],{type:"text/csv;charset=utf-8"});}
     else {blob=new Blob([output],{type:"text/csv;charset=utf-8"});}
     const url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download=`email-shop-${tool}-results.${format}`;a.click();URL.revokeObjectURL(url);
     if(tool==="extract"){localStorage.removeItem(EXTRACT_COLLECTION_KEY);setSavedExtractCollection(null);setResultRows([]);setOutput("");setNotice("Your extraction file has been downloaded. The saved collection has been cleared; you can start a fresh keyword search.");}
