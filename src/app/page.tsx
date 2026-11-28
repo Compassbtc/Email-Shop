@@ -50,7 +50,7 @@ ${domains.join("\n")}`);
         if(searchKeyword.trim()){
           setExtractProgress({done:0,total:0});
           const headers={"Content-Type":"application/json"};
-          const discover=await fetch("/api/extract/search",{method:"POST",headers,body:JSON.stringify({keyword:searchKeyword,country:searchCountry,urls:input.split(/[\\s,]+/).filter(Boolean).slice(0,10)})});
+          const discover=await fetch("/api/extract/search",{method:"POST",headers,body:JSON.stringify({keyword:searchKeyword,country:searchCountry,urls:input.split(/[\s,]+/).filter(Boolean).slice(0,10)})});
           const plan=await discover.json();if(!discover.ok)throw new Error(plan.error||"Website discovery failed.");
           const candidates=plan.candidates||[];if(!candidates.length)throw new Error(plan.message||"No websites were discovered.");
           setExtractProgress({done:0,total:candidates.length});
