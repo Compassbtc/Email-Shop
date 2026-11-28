@@ -50,7 +50,14 @@ export async function POST(req: NextRequest) {
         let offset = 0;
         for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.length; }
         const text = new TextDecoder().decode(bytes);
-        for (const email of text.match(emailRe) || []) found.add(email.toLowerCase());
+        const cleaned = text.replace(/u003e(?=[A-Z0-9._%+-]+@)/gi, "").replace(/%20(?=[A-Z0-9._%+-]+@)/gi, "");
+        for (const email of cleaned.match(emailRe) || []) {
+          const normalized = email.toLowerCase();
+          const domain = normalized.split("@")[1] || "";
+          if (["example.com", "example.org", "example.net", "company.com"].includes(domain)) continue;
+          if (/\.(png|jpe?g|gif|webp|svg|ico|pdf|css|js)$/i.test(domain)) continue;
+          found.add(normalized);
+        }
       } catch (error: any) {
         errors.push(`${String(raw).slice(0, 180)}: ${error.message || "Could not fetch"}`);
       }
