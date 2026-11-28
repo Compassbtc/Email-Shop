@@ -5,6 +5,10 @@ import { recordEvent, isToolEnabled } from "@/lib/limits";
 
 export const runtime = "nodejs";
 const emailRe = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
+const excludedMailboxDomains = new Set([
+  "gmail.com", "googlemail.com", "outlook.com", "outlook.co.uk",
+  "hotmail.com", "hotmail.co.uk", "live.com", "live.co.uk", "msn.com",
+]);
 
 export async function POST(req: NextRequest) {
   const blocked = await guard(req, 8);
@@ -56,7 +60,7 @@ export async function POST(req: NextRequest) {
           const domain = normalized.split("@")[1] || "";
           if (["example.com", "example.org", "example.net", "company.com"].includes(domain)) continue;
           if (/\.(png|jpe?g|gif|webp|svg|ico|pdf|css|js)$/i.test(domain)) continue;
-          found.add(normalized);
+        for (const email of emails) { const normalized = email.toLowerCase(); if (!excludedMailboxDomains.has(normalized.split("@")[1] || "")) found.add(normalized); }
         }
       } catch (error: any) {
         errors.push(`${String(raw).slice(0, 180)}: ${error.message || "Could not fetch"}`);
