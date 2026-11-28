@@ -116,7 +116,7 @@ export default {
           const state = await redis.get<any>(stateKey);
           if (!state || state.status === "cancelled" || state.status === "paused" || state.status === "failed") { message.ack(); continue; }
           const domain = String(job.domain || "").toLowerCase();
-          if (!state.approvedDomains?.includes(domain) || typeof job.keyword !== "string") { message.ack(); continue; }
+          if (!state.approvedDomains?.includes(domain) || typeof job.keyword !== "string" || (state.discoveredDomains || []).includes(domain)) { message.ack(); continue; }
           const query = ["site:" + domain, job.keyword, job.country || ""].filter(Boolean).join(" ");
           const endpoint = new URL("https://freeserp.ai/api.php");
           endpoint.searchParams.set("index", "sites"); endpoint.searchParams.set("q", query);
@@ -147,10 +147,10 @@ export default {
           const merged = [...new Set([...(latest.urls || []), ...candidates])].slice(0, 50);
           const remaining = Math.max(0, (latest.discoveryRemaining || 1) - 1);
           const next = { ...latest, urls: merged, total: merged.length, discoveredDomains: [...new Set([...(latest.discoveredDomains || []), domain])], discoveryRemaining: remaining, status: remaining === 0 && merged.length === 0 ? "completed" : "queued", updatedAt: Date.now() };
-          await redis.set(stateKey, next, { ex: 60 * 60 * 24 * 7 });
           for (let start = (latest.urls || []).length; start < merged.length; start += 5) {
             await env.EXTRACTION_QUEUE.send({ jobId: job.jobId, mode: "pages", urls: merged.slice(start, start + 5), startIndex: start, authorized: true });
           }
+          await redis.set(stateKey, next, { ex: 60 * 60 * 24 * 7 });
           message.ack();
         } catch (error) {
           console.error("EMAIL SHOP background keyword discovery failed", error);
