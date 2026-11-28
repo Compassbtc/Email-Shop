@@ -126,7 +126,7 @@ async function searchFreeSerp(query: string): Promise<SearchResult[]> {
         try {
           const target = new URL(rawUrl);
           if (!["http:", "https:"].includes(target.protocol)) continue;
-          const host = target.hostname.toLowerCase().replace(/^www\\./, "");
+          const host = target.hostname.toLowerCase().replace(/^www\./, "");
           if (seenHosts.has(host)) continue;
           seenHosts.add(host);
           const title = typeof item.title === "string" && item.title.trim() ? item.title.trim() : host;
@@ -135,6 +135,10 @@ async function searchFreeSerp(query: string): Promise<SearchResult[]> {
         } catch { /* Ignore malformed search results. */ }
       }
       if (results.length >= MAX_SITES || rawResults.length < 100) break;
+    } catch (error: unknown) {
+      // Keep completed pages if the upstream search service fails partway through pagination.
+      if (results.length) return results;
+      throw error;
     } finally {
       clearTimeout(timer);
     }
