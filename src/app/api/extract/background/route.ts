@@ -65,16 +65,16 @@ export async function POST(req: NextRequest) {
     if (body.action === "start-pages") {
       if (body.authorized !== true) return NextResponse.json({ error: "Confirm that you own or have explicit permission to inspect every approved website domain." }, { status: 400 });
       if (!Array.isArray(body.approvedDomains) || body.approvedDomains.length < 1 || body.approvedDomains.length > 50 ||
-          !body.approvedDomains.every((value: unknown) => typeof value === "string" && /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,}$/i.test(value))) {
+          !body.approvedDomains.every((value: unknown) => typeof value === "string" && /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/i.test(value))) {
         return NextResponse.json({ error: "Submit 1 to 50 valid approved domains." }, { status: 400 });
       }
       if (!Array.isArray(body.urls) || body.urls.length < 1 || body.urls.length > MAX_URLS || !body.urls.every(validSubmittedUrl)) {
         return NextResponse.json({ error: "Submit up to 1,000 valid website URLs to resume." }, { status: 400 });
       }
-      const approvedDomains = [...new Set(body.approvedDomains.map((value: string) => value.toLowerCase().replace(/^www\\./, "")))];
+      const approvedDomains = [...new Set(body.approvedDomains.map((value: string) => value.toLowerCase().replace(/^www\./, "")))];
       const urls = [...new Set((body.urls as string[]).filter((raw) => {
         try {
-          const host = new URL(raw).hostname.toLowerCase().replace(/^www\\./, "");
+          const host = new URL(raw).hostname.toLowerCase().replace(/^www\./, "");
           return approvedDomains.some((domain) => host === domain || host.endsWith("." + domain));
         } catch { return false; }
       }))].slice(0, MAX_URLS);
