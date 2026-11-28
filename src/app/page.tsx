@@ -35,7 +35,7 @@ export default function Home() {
     const placeholderDomains=new Set([
       "example.com","example.org","example.net","company.com","yourcompany.com",
       "domain.com","domain.org","domain.net","domain.tld","sample.com",
-      "email.com","organisation.com","yourdomain.com","test.com","invalid"
+      "organisation.com","yourdomain.com","test.com","invalid"
     ]);
     const placeholderLocalParts=new Set([
       "example","name","your","you","test","testing","sample","abc","xxx",
