@@ -56,32 +56,54 @@ function contactLinks(html: string, base: URL) {
   }
   return [...links];
 }
+function parseSearchResults(html: string): SearchResult[] {
+  const results: SearchResult[] = [];
+  const anchorRe = /<a\b([^>]*)>([\s\S]*?)<\/a>/gi;
+  let match: RegExpExecArray | null;
+  while ((match = anchorRe.exec(html)) && results.length < MAX_SITES) {
+    const attrs = match[1];
+    const classMatch = attrs.match(/\bclass\s*=\s*["']([^"']*)["']/i);
+    if (!classMatch || !/(?:result__a|result-link)/i.test(classMatch[1])) continue;
+    const hrefMatch = attrs.match(/\bhref\s*=\s*["']([^"']+)["']/i);
+    if (!hrefMatch) continue;
+    try {
+      let href = decodeHtml(hrefMatch[1]);
+      const parsed = new URL(href, "https://duckduckgo.com");
+      const redirected = parsed.searchParams.get("uddg");
+      if (redirected) href = redirected;
+      const target = new URL(href);
+      if (!["http:", "https:"].includes(target.protocol)) continue;
+      if (target.hostname === "duckduckgo.com" || target.hostname.endsWith(".duckduckgo.com")) continue;
+      const title = decodeHtml(match[2].replace(/<[^>]*>/g, " ")).replace(/\s+/g, " ").trim();
+      if (title) results.push({ title: title.slice(0, 180), url: target.toString() });
+    } catch { /* Ignore non-result links. */ }
+  }
+  return results;
+}
+
 async function searchWeb(query: string): Promise<SearchResult[]> {
-  const endpoint = "https://html.duckduckgo.com/html/?" + new URLSearchParams({ q: query });
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 10000);
-  try {
-    const response = await fetch(endpoint, { signal: controller.signal, cache: "no-store",
-      headers: { "User-Agent": "Mozilla/5.0 (compatible; EMAIL-SHOP/1.0)", "Accept": "text/html" } });
-    if (!response.ok) throw new Error("Free search source returned HTTP " + response.status);
-    const html = await response.text();
-    const results: SearchResult[] = [];
-    const anchorRe = /<a[^>]*class=["'][^"']*result__a[^"']*["'][^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
-    let match: RegExpExecArray | null;
-    while ((match = anchorRe.exec(html)) && results.length < MAX_SITES) {
-      try {
-        let href = decodeHtml(match[1]);
-        const parsed = new URL(href, "https://duckduckgo.com");
-        const redirected = parsed.searchParams.get("uddg");
-        if (redirected) href = redirected;
-        const target = new URL(href);
-        if (!["http:", "https:"].includes(target.protocol)) continue;
-        const title = decodeHtml(match[2].replace(/<[^>]*>/g, " ")).replace(/\s+/g, " ").trim();
-        if (title) results.push({ title: title.slice(0, 180), url: target.toString() });
-      } catch { /* Ignore non-result links. */ }
-    }
-    return results;
-  } finally { clearTimeout(timer); }
+  const endpoints = [
+    "https://html.duckduckgo.com/html/?" + new URLSearchParams({ q: query }),
+    "https://lite.duckduckgo.com/lite/?" + new URLSearchParams({ q: query }),
+  ];
+  for (const endpoint of endpoints) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10000);
+    try {
+      const response = await fetch(endpoint, { signal: controller.signal, cache: "no-store",
+        headers: { "User-Agent": "Mozilla/5.0 (compatible; EMAIL-SHOP/1.0)", "Accept": "text/html" } });
+      if (!response.ok) continue;
+      const html = await response.text();
+      const results = parseSearchResults(html);
+      if (results.length) return results;
+      if (/captcha|anomaly|unusual traffic|bot detection/i.test(html)) {
+        throw new Error("The free search source is temporarily blocking automated searches. Please try again later.");
+      }
+    } catch (error: unknown) {
+      if (error instanceof Error && /blocking automated searches/.test(error.message)) throw error;
+    } finally { clearTimeout(timer); }
+  }
+  throw new Error("The free search sources returned no readable website results. Please try again later or enter a website domain directly.");
 }
 
 export async function POST(req: NextRequest) {
