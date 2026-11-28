@@ -3,7 +3,7 @@ import { default as openNextHandler } from "./.open-next/worker.js";
 import { Redis } from "@upstash/redis";
 import { assertPublicHttpUrl } from "./src/lib/security";
 
-type ExtractionQueueJob = { jobId: string; mode?: "discover" | "pages"; domain?: string; keyword?: string; country?: string; urls?: string[]; startIndex?: number; authorized: true };
+type ExtractionQueueJob = { jobId: string; mode?: "discover" | "pages"; domain?: string; keyword?: string; country?: string; urls?: string[]; startIndex?: number; autoRecoveryAttempts?: number; authorized: true };
 type QueueMessage = { body: ExtractionQueueJob; ack(): void; retry(options?: { delaySeconds?: number }): void };
 type QueueBatch = { queue: string; messages: QueueMessage[] };
 interface Env {
@@ -98,12 +98,31 @@ export default {
     if (batch.queue === "email-shop-extraction-dlq") {
       for (const message of batch.messages) {
         const failed = message.body;
-        if (failed && typeof failed.jobId === "string") {
-          const key = "email-shop:extract:job:" + failed.jobId;
-          const state = await redis.get<any>(key);
-          if (state && state.status !== "completed" && state.status !== "cancelled") {
-            await redis.set(key, { ...state, status: "failed", error: "The background worker could not complete this batch after repeated retries.", updatedAt: Date.now() }, { ex: 60 * 60 * 24 * 7 });
+        if (!failed || typeof failed.jobId !== "string") { message.ack(); continue; }
+        const key = "email-shop:extract:job:" + failed.jobId;
+        const state = await redis.get<any>(key);
+        if (!state || state.status === "completed" || state.status === "cancelled" || state.status === "paused") {
+          message.ack();
+          continue;
+        }
+        const attempts = Number(failed.autoRecoveryAttempts || 0);
+        if (attempts < 3) {
+          try {
+            await env.EXTRACTION_QUEUE.send({ ...failed, autoRecoveryAttempts: attempts + 1 });
+            await redis.set(key, {
+              ...state,
+              status: "queued",
+              error: "A temporary queue failure was detected. EMAIL SHOP automatically restarted this batch from its saved progress.",
+              autoRecoveryAttempts: (state.autoRecoveryAttempts || 0) + 1,
+              updatedAt: Date.now(),
+            }, { ex: 60 * 60 * 24 * 7 });
+          } catch (error) {
+            console.error("EMAIL SHOP automatic extraction recovery failed", error);
+            message.retry({ delaySeconds: 30 });
+            continue;
           }
+        } else {
+          await redis.set(key, { ...state, status: "failed", error: "Automatic recovery tried 3 times but this batch still failed. Check the website or queue, then resume manually.", updatedAt: Date.now() }, { ex: 60 * 60 * 24 * 7 });
         }
         message.ack();
       }
