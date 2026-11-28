@@ -42,7 +42,7 @@ Production API routes fail closed if Redis is not configured. Do not put secrets
 ## Current limits
 - File upload: 5 MB per file, processed in browser; file contents are not uploaded to the server except the resulting request data.
 - URL extractor: maximum 10 URLs per API request; does not crawl an entire website.
-- Keyword extractor: maximum 3 searches per minute per client, up to 20 indexed website results per search, and up to two detected same-site contact/about pages per result. Search uses the FreeSerp structured web index first and DuckDuckGo HTML as a fallback. Coverage depends on external search providers and is not exhaustive; only publicly accessible HTML/text pages are checked.
+- Keyword extractor: maximum 3 searches per minute per client, up to 20 combined website targets per search (including up to 10 manually supplied URLs), and up to two detected same-site contact/about pages per result. Search uses the FreeSerp structured web index first and DuckDuckGo HTML as a fallback. Coverage depends on external search providers and is not exhaustive; only publicly accessible HTML/text pages are checked.
 - Verifier: maximum 100 addresses per API request.
 - Sender: no fixed recipient-count quota in EMAIL SHOP; SMTP provider quotas and the platform API abuse throttle apply. Only lawful, opted-in messages.
 - Admin analytics: latest 500 event records and aggregate counters in Upstash Redis. The admin panel is not a full user-management system because public visitors do not have accounts.
@@ -83,7 +83,7 @@ For Git-based deployment, push this folder to a private GitHub repository, then 
 
 - The Email Extractor accepts a business keyword or a direct domain, with an optional country.
 - Keyword discovery calls the FreeSerp structured web-search endpoint first (no API key or signup is currently required by that provider). If it returns no usable results, EMAIL SHOP tries DuckDuckGo's public HTML/Lite search as a fallback.
-- EMAIL SHOP deduplicates candidate domains, checks up to 20 public website results, scans the page for visible email addresses, and checks up to two detected same-site contact/about pages per result when available.
+- EMAIL SHOP deduplicates candidate domains, checks up to 20 combined public website targets (search results plus up to 10 manually supplied URLs), scans each page for visible email addresses, and checks up to two detected same-site contact/about pages per result when available.
 - Results include the email, page/business title, website and selected country. The interface exports CSV, Excel (XLSX) and TXT.
 - Search-provider coverage is not exhaustive and availability, fair-use controls, response formats and terms can change. A result is included only when an email address is publicly visible in fetched HTML/text; JavaScript-rendered, image-only, protected, blocked or non-indexed pages may be missed. No address is guaranteed to be valid or deliverable.
 - Search queries are sent to the search provider, and candidate URLs receive page requests from EMAIL SHOP. Respect website terms, robots policies, privacy rules and applicable anti-spam/data-protection laws. Use extracted addresses only for lawful, appropriate purposes.
