@@ -16,8 +16,43 @@ const EMAIL_RE = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
 const EXCLUDED = new Set(["gmail.com","googlemail.com","outlook.com","outlook.co.uk","hotmail.com","hotmail.co.uk","live.com","live.co.uk","msn.com"]);
 const MAX_PAGE_BYTES = 450_000;
 
+async function robotsPermit(url: URL): Promise<boolean> {
+  const robotsUrl = new URL("/robots.txt", url.origin);
+  const response = await fetch(robotsUrl, { redirect: "manual", headers: { "User-Agent": "EMAIL-SHOP/1.0 (authorized website inspection)" } });
+  if (response.status === 404) return true;
+  if (response.status >= 300 && response.status < 400) return false;
+  if (!response.ok) return false;
+  const body = (await response.text()).slice(0, 100_000);
+  const lines = body.split(/\r?\n/);
+  let applies = false;
+  let sawWildcard = false;
+  let disallow: string[] = [];
+  for (const raw of lines) {
+    const line = raw.split("#", 1)[0].trim();
+    const match = line.match(/^([a-z-]+)\\s*:\\s*(.*)$/i);
+    if (!match) continue;
+    const field = match[1].toLowerCase();
+    const value = match[2].trim();
+    if (field === "user-agent") {
+      if (applies && disallow.length) break;
+      applies = value === "*" || /email-shop/i.test(value);
+      if (value === "*") sawWildcard = true;
+      disallow = [];
+    } else if (field === "disallow" && applies && value) {
+      disallow.push(value);
+    }
+  }
+  if (!applies && !sawWildcard) return true;
+  return !disallow.some((rule) => {
+    if (rule === "/") return true;
+    const prefix = rule.split("*", 1)[0];
+    return prefix.length > 0 && url.pathname.startsWith(prefix);
+  });
+}
+
 async function inspectUrl(rawUrl: string) {
   const url = await assertPublicHttpUrl(rawUrl);
+  if (!(await robotsPermit(url))) throw new Error("Blocked by the website's robots.txt policy.");
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 7000);
   try {
