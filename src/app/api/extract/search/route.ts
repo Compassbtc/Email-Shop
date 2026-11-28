@@ -180,7 +180,7 @@ export async function POST(req: NextRequest) {
       const found = new Map<string, { email: string; website: string; business: string; country: string }>();
       const errors: string[] = [];
       let sitesVisited = 0;
-      await Promise.all(urls.map(async (rawUrl) => {
+      await Promise.all(urls.map(async (rawUrl: string) => {
         try {
           const page = await fetchPublicPage(rawUrl);
           sitesVisited++;
