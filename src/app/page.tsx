@@ -197,9 +197,9 @@ export default function Home() {
       }else if(tool==="extract"){
         if(searchKeyword.trim()){
           if(!backgroundAuthorized)throw new Error("Confirm that you own or have explicit permission to inspect every approved domain before starting.");
-          const approved=[...new Set(approvedDomains.split(/[\\s,;]+/).map(value=>value.trim().toLowerCase().replace(/^https?:\\/\\//,"").replace(/^www\\./,"").replace(/\\/$/,"")).filter(Boolean))];
+          const approved=[...new Set(approvedDomains.split(/[\s,;]+/).map(value=>value.trim().toLowerCase().replace(/^https?:\/\//,"").replace(/^www\./,"").replace(/\/$/,"")).filter(Boolean))];
           if(!approved.length||approved.length>50)throw new Error("Enter 1 to 50 approved domains.");
-          for(const domain of approved){if(!/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,}$/i.test(domain))throw new Error("Invalid approved domain: "+domain);}
+          for(const domain of approved){if(!/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/i.test(domain))throw new Error("Invalid approved domain: "+domain);}
           setExtractProgress({done:0,total:0});
           const headers={"Content-Type":"application/json"};
           const candidateMap=new Map<string,{title:string;url:string}>();
@@ -211,7 +211,7 @@ export default function Home() {
               const plan=await readApiResponse(discover);
               if(!discover.ok)throw new Error(plan.error||"Website discovery failed.");
               for(const candidate of plan.candidates||[]){
-                try{const host=new URL(candidate.url).hostname.toLowerCase().replace(/^www\\./,"");if(approved.some((domain:string)=>host===domain||host.endsWith("."+domain))&&!candidateMap.has(host))candidateMap.set(host,candidate);}catch{/* Ignore malformed search candidates. */}
+                try{const host=new URL(candidate.url).hostname.toLowerCase().replace(/^www\./,"");if(approved.some((domain:string)=>host===domain||host.endsWith("."+domain))&&!candidateMap.has(host))candidateMap.set(host,candidate);}catch{/* Ignore malformed search candidates. */}
               }
               setNotice(`Discovering websites: ${Math.min(offset+100,1000)} of up to 1,000 search positions. Found ${candidateMap.size} unique websites so far.`);
               if(!plan.hasMore||plan.nextOffset===null||!plan.nextOffset)break;
