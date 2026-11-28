@@ -6,7 +6,7 @@ import { recordEvent, isToolEnabled } from "@/lib/limits";
 export const runtime = "nodejs";
 const emailRe = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
 const contactPath = /contact|about|team|staff|impressum|reach-us/i;
-const MAX_SITES = 20;
+const MAX_SITES = 10;
 type SearchResult = { title: string; url: string };
 
 function decodeHtml(value: string) {
@@ -49,7 +49,7 @@ function contactLinks(html: string, base: URL) {
   const links = new Set<string>();
   const anchorRe = /<a\b[^>]*href\s*=\s*["']([^"'#]+)["'][^>]*>([\s\S]*?)<\/a>/gi;
   let match: RegExpExecArray | null;
-  while ((match = anchorRe.exec(html)) && links.size < 2) {
+  while ((match = anchorRe.exec(html)) && links.size < 1) {
     const href = decodeHtml(match[1]);
     const label = (match[2].replace(/<[^>]*>/g, " ") + " " + href).replace(/\s+/g, " ");
     if (!contactPath.test(label)) continue;
