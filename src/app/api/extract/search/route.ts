@@ -49,7 +49,7 @@ async function fetchPublicPage(rawUrl: string) {
       const part = await reader.read();
       if (part.done) break;
       total += part.value.byteLength;
-      if (total > 450000) { await reader.cancel(); throw new Error("Page is larger than the 450 KB limit"); }
+      if (total > 180000) { await reader.cancel(); throw new Error("Page is larger than the 180 KB processing limit"); }
       chunks.push(part.value);
     }
     const bytes = new Uint8Array(total); let offset = 0;
@@ -193,18 +193,23 @@ export async function POST(req: NextRequest) {
         try {
           const page = await fetchPublicPage(rawUrl);
           sitesVisited++;
-          const add = (html: string) => {
-            for (const email of emailsIn(html)) if (!found.has(email)) {
+          const addEmails = (emails: string[]) => {
+            for (const email of emails) if (!found.has(email)) {
               found.set(email, { email, website: page.url.origin, business: page.url.hostname, country: typeof body.country === "string" ? body.country.slice(0, 80) : "" });
             }
           };
-          add(searchableHtml(page.html));
-          for (const contact of contactLinks(page.html, page.url)) {
-            try {
-              const contactPage = await fetchPublicPage(contact);
-              add(searchableHtml(contactPage.html));
-            } catch (error: unknown) {
-              errors.push(contact + ": " + (error instanceof Error ? error.message : "contact page unavailable"));
+          // Scan the main page first. Only parse contact links and fetch a second page
+          // when the homepage contains no usable addresses; this saves CPU on Workers.
+          const mainEmails = emailsIn(searchableHtml(page.html));
+          addEmails(mainEmails);
+          if (mainEmails.length === 0) {
+            for (const contact of contactLinks(page.html, page.url)) {
+              try {
+                const contactPage = await fetchPublicPage(contact);
+                addEmails(emailsIn(searchableHtml(contactPage.html)));
+              } catch (error: unknown) {
+                errors.push(contact + ": " + (error instanceof Error ? error.message : "contact page unavailable"));
+              }
             }
           }
         } catch (error: unknown) {
