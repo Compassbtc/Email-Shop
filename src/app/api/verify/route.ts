@@ -3,6 +3,10 @@ import { guard } from "@/lib/api";
 import { recordEvent, isToolEnabled } from "@/lib/limits";
 
 // Keep syntax validation separate from DNS checks: DNS can never prove a mailbox exists.
+const excludedMailboxDomains = new Set([
+  "gmail.com", "googlemail.com", "outlook.com", "outlook.co.uk",
+  "hotmail.com", "hotmail.co.uk", "live.com", "live.co.uk", "msn.com",
+]);
 function isValidEmail(value: string): boolean {
   if (!value || value.length > 254 || /[\s<>(),;:"\\]/.test(value)) return false;
   const parts = value.split("@");
@@ -131,7 +135,7 @@ export async function POST(req: NextRequest) {
       const format = isValidEmail(email);
       const domain = email.split("@")[1] || "";
       return { email, format, domain };
-    });
+    }).filter((item) => !excludedMailboxDomains.has(item.domain));
 
     // Query each distinct valid domain once. Higher concurrency reduces timeouts
     // when a batch contains many different domains.
