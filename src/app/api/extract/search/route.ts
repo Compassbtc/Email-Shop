@@ -6,7 +6,8 @@ import { recordEvent, isToolEnabled } from "@/lib/limits";
 export const runtime = "nodejs";
 const emailRe = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
 const contactPath = /contact|about|team|staff|impressum|reach-us/i;
-const MAX_SITES = 10;
+const MAX_SITES = 100;
+const BATCH_SIZE = 5;
 type SearchResult = { title: string; url: string };
 
 function decodeHtml(value: string) {
@@ -169,11 +170,28 @@ async function searchWeb(query: string): Promise<SearchResult[]> {
 }
 
 export async function POST(req: NextRequest) {
-  const blocked = await guard(req, 3);
+  const blocked = await guard(req, 30);
   if (blocked) return blocked;
   if (!(await isToolEnabled("extractor"))) return NextResponse.json({ error: "Email Extractor is temporarily disabled." }, { status: 503 });
   try {
     const body = await req.json();
+    if (body.phase === "process") {
+      const urls = Array.isArray(body.urls) ? body.urls.slice(0, BATCH_SIZE).filter((v: unknown): v is string => typeof v === "string") : [];
+      const found = new Map<string, { email: string; website: string; business: string; country: string }>();
+      const errors: string[] = []; let sitesVisited = 0;
+      await Promise.all(urls.map(async (rawUrl) => {
+        try {
+          const page = await fetchPublicPage(rawUrl); sitesVisited++;
+          const add = (html: string) => { for (const email of emailsIn(html)) if (!found.has(email)) found.set(email, { email, website: page.url.origin, business: page.url.hostname, country: typeof body.country === "string" ? body.country.slice(0, 80) : "" }); };
+          add(page.html);
+          for (const contact of contactLinks(page.html, page.url)) {
+            try { const contactPage = await fetchPublicPage(contact); add(contactPage.html); }
+            catch (error: unknown) { errors.push(contact + ": " + (error instanceof Error ? error.message : "contact page unavailable")); }
+          }
+        } catch (error: unknown) { errors.push(rawUrl + ": " + (error instanceof Error ? error.message : "Could not fetch")); }
+      }));
+      return NextResponse.json({ emails: [...found.values()], sitesVisited, errors: errors.slice(0, 10) });
+    }
     const keyword = typeof body.keyword === "string" ? body.keyword.trim().slice(0, 100) : "";
     const country = typeof body.country === "string" ? body.country.trim().slice(0, 80) : "";
     if (!keyword || keyword.length < 2) return NextResponse.json({ error: "Enter a keyword or domain with at least 2 characters." }, { status: 400 });
@@ -205,25 +223,8 @@ export async function POST(req: NextRequest) {
       await recordEvent("extract_search", { keyword, country, sites: 0, found: 0 });
       return NextResponse.json({ emails: [], sitesVisited: 0, candidates: 0, errors: [], message: "No matching websites were returned by the free search source. Try another keyword or a domain." });
     }
-    const found = new Map<string, { email: string; website: string; business: string; country: string }>();
-    const errors: string[] = [];
-    let sitesVisited = 0;
-    await Promise.all(candidates.map(async (item) => {
-      try {
-        const page = await fetchPublicPage(item.url);
-        sitesVisited++;
-        const add = (html: string) => {
-          for (const email of emailsIn(html)) if (!found.has(email)) {
-            found.set(email, { email, website: page.url.origin, business: item.title || page.url.hostname, country });
-          }
-        };
-        add(page.html);
-        const contacts = contactLinks(page.html, page.url);
-        for (const contact of contacts) {
-          try {
-            const contactPage = await fetchPublicPage(contact);
-            add(contactPage.html);
-          } catch (error: unknown) {
+    return NextResponse.json({ candidates, totalCandidates: candidates.length, batchSize: BATCH_SIZE });
+  } catch (error: unknown) {
             errors.push(new URL(contact).hostname + ": " + (error instanceof Error ? error.message : "contact page unavailable"));
           }
         }
