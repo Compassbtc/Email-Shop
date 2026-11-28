@@ -82,6 +82,7 @@ export default {
       try {
         const state = await redis.get<any>(stateKey);
         if (!state || state.status === "cancelled" || state.status === "paused" || state.status === "failed") { message.ack(); continue; }
+        if (job.startIndex > (state.nextIndex || 0)) { message.retry({ delaySeconds: 15 }); continue; }
         for (let i = 0; i < job.urls.length; i++) {
           const index = job.startIndex + i;
           const latest = await redis.get<any>(stateKey);
