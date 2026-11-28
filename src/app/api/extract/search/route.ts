@@ -15,7 +15,13 @@ function decodeHtml(value: string) {
 }
 function emailsIn(value: string) {
   const decoded = decodeHtml(value).replace(/&commat;|&#64;|&#x40;/gi, "@").replace(/&period;|&#46;|&#x2e;/gi, ".");
-  return [...new Set((decoded.match(emailRe) || []).map((email) => email.toLowerCase()))];
+  const cleaned = decoded.replace(/u003e(?=[A-Z0-9._%+-]+@)/gi, "").replace(/%20(?=[A-Z0-9._%+-]+@)/gi, "");
+  return [...new Set((cleaned.match(emailRe) || []).map((email) => email.toLowerCase()))]
+    .filter((email) => {
+      const domain = email.split("@")[1] || "";
+      if (["example.com", "example.org", "example.net", "company.com"].includes(domain)) return false;
+      return !/\.(png|jpe?g|gif|webp|svg|ico|pdf|css|js)$/i.test(domain);
+    });
 }
 async function fetchPublicPage(rawUrl: string) {
   const url = await assertPublicHttpUrl(rawUrl);
