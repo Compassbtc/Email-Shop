@@ -2,6 +2,9 @@ import { default as openNextHandler } from "./.open-next/worker.js";
 import { Redis } from "@upstash/redis";
 import { assertPublicHttpUrl } from "./src/lib/security";
 
+type ExtractionQueueJob = { jobId: string; urls: string[]; startIndex: number; authorized: true };
+type QueueMessage = { body: ExtractionQueueJob; ack(): void; retry(options?: { delaySeconds?: number }): void };
+type QueueBatch = { queue: string; messages: QueueMessage[] };
 interface Env {
   EXTRACTION_QUEUE: Queue<{
     jobId: string;
@@ -56,7 +59,7 @@ async function inspectUrl(rawUrl: string) {
 
 export default {
   fetch: openNextHandler.fetch,
-  async queue(batch, env) {
+  async queue(batch: QueueBatch, env: Env) {
     if (!env.UPSTASH_REDIS_REST_URL || !env.UPSTASH_REDIS_REST_TOKEN) throw new Error("Background extraction storage is not configured.");
     const redis = new Redis({ url: env.UPSTASH_REDIS_REST_URL, token: env.UPSTASH_REDIS_REST_TOKEN });
     if (batch.queue === "email-shop-extraction-dlq") {
@@ -116,4 +119,4 @@ export default {
       }
     }
   },
-} satisfies ExportedHandler<Env>;
+};
