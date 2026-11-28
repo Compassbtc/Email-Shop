@@ -6,6 +6,7 @@ type Tool = "extract" | "verify" | "sort" | "send";
 type ExtractRow = {email:string;website:string;business:string;country:string};
 type SavedExtractJob = {version:1;keyword:string;country:string;candidates:{title:string;url:string}[];nextIndex:number;rows:ExtractRow[];errors:string[];visited:number;updatedAt:number};
 const EXTRACT_JOB_KEY = "email-shop-extract-job-v1";
+const EXTRACT_BATCH_SIZE = 1;
 const emailPattern = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
 const toolNames:Record<Tool,string>={extract:"Email Extractor",verify:"Email Verifier",sort:"Email Sorter",send:"Email Sender"};
 export default function Home() {
@@ -67,10 +68,10 @@ export default function Home() {
     setBusy(true);
     try{
       localStorage.setItem(EXTRACT_JOB_KEY,JSON.stringify(job));
-      for(let i=job.nextIndex;i<job.candidates.length;i+=5){
+      for(let i=job.nextIndex;i<job.candidates.length;i+=EXTRACT_BATCH_SIZE){
         // The endpoint allows 30 requests/minute. A short pause keeps a long run below that limit.
         await new Promise(resolve=>setTimeout(resolve,2200));
-        const batch=job.candidates.slice(i,i+5);
+        const batch=job.candidates.slice(i,i+EXTRACT_BATCH_SIZE);
         const res=await fetch("/api/extract/search",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({phase:"process",urls:batch.map(x=>x.url),country:job.country})});
         const data=await readApiResponse(res);
         if(!res.ok)throw new Error(data.error||"A website batch failed.");
@@ -170,7 +171,7 @@ ${domains.join("\n")}`);
         {tool==="extract"&&<div className="smtpGrid searchFields"><div><label>Keyword / Business type</label><input value={searchKeyword} onChange={e=>setSearchKeyword(e.target.value)} placeholder="e.g. Real estate companies or example.com"/></div><div><label>Country (optional)</label><input value={searchCountry} onChange={e=>setSearchCountry(e.target.value)} placeholder="e.g. Nigeria"/></div></div>}
         <label>{tool==="extract"?"Or paste website URLs (optional)":tool==="send"?"Recipient email addresses":"Email addresses or text"}</label>
         <textarea value={input} onChange={e=>setInput(e.target.value)} placeholder={tool==="extract"?"https://example.com\nhttps://another-site.com":"Paste email addresses, a list, or text containing email addresses…"} rows={tool==="send"?4:tool==="extract"?4:8}/>
-        {tool==="extract"&&<div className="hint">Search up to 1,000 discovered websites. EMAIL SHOP processes 5 at a time and checks one detected contact/about page per website. You can also add up to 10 manual URLs.</div>}
+        {tool==="extract"&&<div className="hint">Search up to 1,000 discovered websites. EMAIL SHOP processes 1 at a time and checks one detected contact/about page per website. You can also add up to 10 manual URLs.</div>}
         <div className="fileRow"><label className="uploadLabel">＋ Upload TXT / CSV / Excel <input type="file" accept=".txt,.csv,.xls,.xlsx" onChange={e=>handleFile(e.target.files?.[0])}/></label><span>{fileName?`Loaded: ${fileName}`:"Maximum file size: 5 MB"}</span></div>
         {tool==="send"&&<><label>Subject</label><input value={subject} onChange={e=>setSubject(e.target.value)} placeholder="Your subject line"/><div className="smtpBox"><h3>Your SMTP settings</h3><p>These details are used only for this session and the current request. They are not saved in EMAIL SHOP.</p>
           <div className="smtpGrid"><div><label>SMTP Host</label><input value={smtp.host} onChange={e=>setSmtp({...smtp,host:e.target.value})} placeholder="smtp.example.com"/></div><div><label>SMTP Port</label><select value={smtp.port} onChange={e=>setSmtp({...smtp,port:e.target.value})}><option value="587">587 – STARTTLS</option><option value="465">465 – SSL/TLS</option></select></div>
@@ -181,7 +182,7 @@ ${domains.join("\n")}`);
           {htmlMode?<><label>HTML email content</label><textarea value={message} onChange={e=>setMessage(e.target.value)} rows={9} placeholder="<h1>Hello!</h1><p>Write your HTML email here.</p>"/>{preview&&<div className="htmlPreview"><iframe title="HTML email preview" sandbox="" srcDoc={message}/></div>}<label>Plain-text fallback (optional)</label><textarea value={plainText} onChange={e=>setPlainText(e.target.value)} rows={3} placeholder="Plain-text version for email clients that do not display HTML."/></>:<><label>Message</label><textarea value={message} onChange={e=>setMessage(e.target.value)} rows={7} placeholder="Write your plain-text email…"/></>}
           <label className="consent"><input type="checkbox" checked={consent} onChange={e=>setConsent(e.target.checked)}/> I confirm all recipients opted in and this message includes clear unsubscribe instructions.</label><div className="hint">No fixed recipient quota from EMAIL SHOP. Your SMTP provider's sending limits apply.</div></>}
         {tool!=="extract"&&tool!=="send"&&<div className="hint">Detected {emails.length} unique email address(es).</div>}
-        {tool==="extract"&&<div className="hint">Discover up to 1,000 websites, processed in batches of 5. One contact/about page per website. Progress is saved on this device so you can resume after leaving or losing connection. Public HTML/text pages only; redirects are blocked.</div>}
+        {tool==="extract"&&<div className="hint">Discover up to 1,000 websites, processed one at a time. One contact/about page per website. Progress is saved on this device so you can resume after leaving or losing connection. Public HTML/text pages only; redirects are blocked.</div>}
         {tool==="extract"&&savedExtractJob&&<div className="notice"><b>Saved extraction available</b><p>{savedExtractJob.nextIndex} of {savedExtractJob.candidates.length} websites completed. Your previous results are stored on this device.</p><button className="secondary" type="button" disabled={busy} onClick={()=>processSavedExtraction(savedExtractJob)}>Resume extraction →</button> <button className="secondary" type="button" disabled={busy} onClick={()=>{localStorage.removeItem(EXTRACT_JOB_KEY);setSavedExtractJob(null);setNotice("Saved extraction cleared.");}}>Discard saved run</button></div>}
         <div className="actions"><button className="primary" onClick={run} disabled={busy}>{busy?"Processing…":tool==="send"?"Send campaign":tool==="extract"?"Extract emails":tool==="verify"?"Verify emails":"Sort emails"} <span>→</span></button><button className="secondary" onClick={()=>{setInput("");setOutput("");setNotice("");setFileName("");setSmtp({host:"",port:"587",username:"",password:"",fromEmail:"",fromName:""});setMessage("");setPlainText("");}}>Clear</button></div>
         {notice&&<div className="notice">{notice}{busy&&extractProgress.total>0&&<div style={{marginTop:10}}><progress value={extractProgress.done} max={extractProgress.total} style={{width:"100%"}}/><small>{extractProgress.done} / {extractProgress.total} websites processed</small></div>}</div>}
