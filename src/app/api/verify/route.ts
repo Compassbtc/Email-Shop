@@ -1,5 +1,4 @@
 import { NextRequest, NextResponse } from "next/server";
-import { resolveMx } from "node:dns/promises";
 import { guard } from "@/lib/api";
 import { recordEvent, isToolEnabled } from "@/lib/limits";
 const syntax = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -21,12 +20,29 @@ export async function POST(req: NextRequest) {
       let status = "invalid_format";
       if (format) {
         try {
-          const records = await resolveMx(domain);
-          mx = records.length ? "found" : "missing";
-          status = records.length ? "domain_accepts_mail" : "no_mx_record";
+          const dnsUrl = new URL("https://cloudflare-dns.com/dns-query");
+          dnsUrl.searchParams.set("name", domain);
+          dnsUrl.searchParams.set("type", "MX");
+          const dnsResponse = await fetch(dnsUrl, {
+            headers: { accept: "application/dns-json" },
+            signal: AbortSignal.timeout(5000),
+          });
+          if (!dnsResponse.ok) throw new Error("DNS lookup unavailable");
+          const dnsData = await dnsResponse.json() as { Status?: number; Answer?: { type?: number; data?: string }[] };
+          if (dnsData.Status === 3) {
+            mx = "missing";
+            status = "no_mx_record";
+          } else if (dnsData.Status !== 0) {
+            mx = "not_checked";
+            status = "dns_lookup_failed";
+          } else {
+            const records = (dnsData.Answer || []).filter((answer) => answer.type === 15 && answer.data);
+            mx = records.length ? "found" : "missing";
+            status = records.length ? "domain_accepts_mail" : "no_mx_record";
+          }
         } catch {
-          mx = "missing";
-          status = "no_mx_record";
+          mx = "not_checked";
+          status = "dns_lookup_failed";
         }
       }
       results.push({ email, format: format ? "valid" : "invalid", domain, mx, status });
