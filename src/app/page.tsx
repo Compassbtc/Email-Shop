@@ -12,7 +12,7 @@ type SavedExtractJob = {version:1;keyword:string;country:string;candidates:{titl
 const EXTRACT_JOB_KEY = "email-shop-extract-job-v1";
 const EXTRACT_COLLECTION_KEY = "email-shop-extract-collection-v1";
 type SavedExtractCollection = {version:1;rows:ExtractRow[];updatedAt:number};
-const EXTRACT_BATCH_SIZE = 1;
+const EXTRACT_BATCH_SIZE = 5;
 const emailPattern = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
 const toolNames:Record<Tool,string>={extract:"Email Extractor",verify:"Email Verifier",sort:"Email Sorter",send:"Email Sender"};
 export default function Home() {
@@ -141,9 +141,29 @@ export default function Home() {
         if(searchKeyword.trim()){
           setExtractProgress({done:0,total:0});
           const headers={"Content-Type":"application/json"};
-          const discover=await fetch("/api/extract/search",{method:"POST",headers,body:JSON.stringify({keyword:searchKeyword,country:searchCountry,urls:input.split(/[\s,]+/).filter(Boolean).slice(0,10)})});
-          const plan=await readApiResponse(discover);if(!discover.ok)throw new Error(plan.error||"Website discovery failed.");
-          const candidates=plan.candidates||[];if(!candidates.length)throw new Error(plan.message||"No websites were discovered.");
+          const candidateMap=new Map<string,{title:string;url:string}>();
+          let offset=0;
+          let discoveryError="";
+          while(offset<1000&&candidateMap.size<1000){
+            try{
+              const discover=await fetch("/api/extract/search",{method:"POST",headers,body:JSON.stringify({keyword:searchKeyword,country:searchCountry,offset,urls:offset===0?input.split(/[\\s,]+/).filter(Boolean).slice(0,10):[]})});
+              const plan=await readApiResponse(discover);
+              if(!discover.ok)throw new Error(plan.error||"Website discovery failed.");
+              for(const candidate of plan.candidates||[]){
+                try{const host=new URL(candidate.url).hostname.toLowerCase().replace(/^www\\./,"");if(!candidateMap.has(host))candidateMap.set(host,candidate);}catch{/* Ignore malformed search candidates. */}
+              }
+              setNotice(`Discovering websites: ${Math.min(offset+100,1000)} of up to 1,000 search positions. Found ${candidateMap.size} unique websites so far.`);
+              if(!plan.hasMore||plan.nextOffset===null||!plan.nextOffset)break;
+              offset=plan.nextOffset;
+            }catch(error:any){
+              discoveryError=error.message||"Website discovery paused.";
+              if(!candidateMap.size)throw error;
+              break;
+            }
+          }
+          const candidates=[...candidateMap.values()].slice(0,1000);
+          if(!candidates.length)throw new Error(discoveryError||"No websites were discovered.");
+          if(discoveryError)setNotice(`Discovery returned ${candidates.length} websites before pausing: ${discoveryError}. Processing the websites already found.`);
           const existingRows=resultRows.length?resultRows:(savedExtractCollection?.rows||[]);
           const job:SavedExtractJob={version:1,keyword:searchKeyword,country:searchCountry,candidates,nextIndex:0,rows:existingRows,errors:[],visited:0,updatedAt:Date.now()};
           setExtractProgress({done:0,total:candidates.length});
