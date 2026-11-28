@@ -148,8 +148,11 @@ ${domains.join("\n")}`);
           const res=await fetch("/api/verify",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({emails:list.slice(i,i+1000)})});
           const data=await readApiResponse(res);if(!res.ok)throw new Error(data.error||"Verification failed.");all.push(...data.results);
         }
-        setOutput(["EMAIL,FORMAT,DOMAIN,MX,STATUS",...all.map(r=>[r.email,r.format,r.domain,r.mx,r.status].join(","))].join("\n"));
-        setNotice(`Checked ${all.length} addresses. MX checks do not prove that an individual mailbox exists.`);
+        const valid=all.filter(r=>r.format==="valid"&&r.status==="domain_accepts_mail");
+        const invalid=all.filter(r=>r.format!=="valid"||r.status==="no_mx_record");
+        const unconfirmed=all.filter(r=>r.format==="valid"&&r.status==="dns_lookup_failed");
+        setOutput(valid.map(r=>r.email).join("\n"));
+        setNotice(`Checked ${all.length} addresses. Kept ${valid.length} confirmed valid email(s). Removed ${invalid.length} invalid email(s). ${unconfirmed.length} address(es) could not be confirmed because DNS lookup failed; these were not included.`);
       }else{
         const list=extractEmails(input);if(!consent)throw new Error("Confirm that every recipient opted in.");
         if(!list.length)throw new Error("Add recipient email addresses.");
