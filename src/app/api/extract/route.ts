@@ -24,10 +24,14 @@ export async function POST(req: NextRequest) {
         // Redirects are rejected to prevent redirect-based SSRF.
         const response = await fetch(url, {
           signal: controller.signal,
-          redirect: "error",
+          redirect: "manual",
           headers: { "User-Agent": "EmailShopBot/1.0 (+public-contact-extraction)", "Accept": "text/html,text/plain" },
           cache: "no-store",
         }).finally(() => clearTimeout(timer));
+        // Workers supports only "follow" and "manual". Reject redirects explicitly to prevent SSRF.
+        if (response.status >= 300 && response.status < 400) {
+          throw new Error("Website redirects are blocked for security. Enter the final destination URL instead.");
+        }
         if (!response.ok) throw new Error(`Website returned ${response.status}`);
         const type = response.headers.get("content-type") || "";
         if (!type.includes("text/html") && !type.includes("text/plain")) throw new Error("Unsupported page type.");
