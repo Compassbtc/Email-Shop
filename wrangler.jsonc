@@ -1,9 +1,11 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "email-shop",
-  "main": ".open-next/worker.js",
+  "main": "custom-worker.ts",
   "compatibility_date": "2026-11-27",
-  "compatibility_flags": ["nodejs_compat"],
+  "compatibility_flags": [
+    "nodejs_compat"
+  ],
   "workers_dev": true,
   "assets": {
     "directory": ".open-next/assets",
@@ -15,7 +17,18 @@
         "binding": "EXTRACTION_QUEUE",
         "queue": "email-shop-extraction"
       }
+    ],
+    "consumers": [
+      {
+        "queue": "email-shop-extraction",
+        "max_batch_size": 1,
+        "max_batch_timeout": 1,
+        "max_retries": 5,
+        "max_concurrency": 1
+      }
     ]
   },
-  "observability": { "enabled": true }
+  "observability": {
+    "enabled": true
+  }
 }
