@@ -47,23 +47,19 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: "Submit 1 to 50 valid approved domains." }, { status: 400 });
       }
       const approvedDomains = [...new Set(body.approvedDomains.map((value: string) => value.toLowerCase().replace(/^www\./, "")))];
-      if (!Array.isArray(body.urls) || body.urls.length < 1 || body.urls.length > MAX_URLS || !body.urls.every(validSubmittedUrl)) {
-        return NextResponse.json({ error: "Submit 1 to 50 matching pages found on your approved domains." }, { status: 400 });
-      }
-      const urls = [...new Set(body.urls.map((raw: string) => new URL(raw).toString()))];
-      if (!urls.every((raw: string) => {
-        const host = new URL(raw).hostname.toLowerCase().replace(/^www\./, "");
-        return approvedDomains.some((domain: string) => host === domain || host.endsWith("." + domain));
-      })) return NextResponse.json({ error: "A discovered page is outside your approved domain list." }, { status: 400 });
+      const keyword = typeof body.keyword === "string" ? body.keyword.trim().slice(0, 100) : "";
+      const country = typeof body.country === "string" ? body.country.trim().slice(0, 80) : "";
+      if (keyword.length < 2) return NextResponse.json({ error: "Enter a keyword with at least 2 characters." }, { status: 400 });
       const jobId = crypto.randomUUID();
-      const state = { id: jobId, status: "queued", urls, approvedDomains, total: urls.length, nextIndex: 0, visited: 0, rows: [], errors: [], createdAt: Date.now(), updatedAt: Date.now(), authorized: true };
+      const state = { id: jobId, status: "queued", keyword, country, urls: [], approvedDomains, discoveryRemaining: approvedDomains.length, total: 0, nextIndex: 0, visited: 0, rows: [], errors: [], createdAt: Date.now(), updatedAt: Date.now(), authorized: true };
       await redis.set(KEY + jobId, state, { ex: 60 * 60 * 24 * 7 });
-      try { await enqueueRemaining(jobId, state, queue); }
-      catch (error) {
+      try {
+        for (const domain of approvedDomains) await queue.send({ jobId, mode: "discover", domain, keyword, country, authorized: true });
+      } catch (error) {
         await redis.set(KEY + jobId, { ...state, status: "paused", error: "Queue publishing failed. Resume this job to retry.", updatedAt: Date.now() }, { ex: 60 * 60 * 24 * 7 });
         throw error;
       }
-      return NextResponse.json({ jobId, status: "queued", total: urls.length });
+      return NextResponse.json({ jobId, status: "queued", total: 0, domains: approvedDomains.length });
     }
 
     const jobId = typeof body.jobId === "string" ? body.jobId : "";
