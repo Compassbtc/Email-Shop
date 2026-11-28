@@ -182,8 +182,32 @@ export async function POST(req: NextRequest) {
   const blocked = await guard(req, 30);
   if (blocked) return blocked;
   if (!(await isToolEnabled("extractor"))) return NextResponse.json({ error: "Email Extractor is temporarily disabled." }, { status: 503 });
+  const renderUrl = process.env.EXTRACTOR_SERVICE_URL?.replace(/\\/$/, "");
+  const renderToken = process.env.EXTRACTOR_SERVICE_TOKEN;
+  if (Boolean(renderUrl) !== Boolean(renderToken)) {
+    return NextResponse.json({ error: "Render extraction is only partially configured. Set both EXTRACTOR_SERVICE_URL and EXTRACTOR_SERVICE_TOKEN." }, { status: 503 });
+  }
   try {
     const body = await req.json();
+    if (renderUrl && renderToken) {
+      const upstream = await fetch(renderUrl + "/api/extract/search", {
+        method: "POST",
+        headers: { "content-type": "application/json", "authorization": "Bearer " + renderToken },
+        body: JSON.stringify(body),
+        cache: "no-store",
+        signal: AbortSignal.timeout(60000),
+      });
+      const data = await upstream.json().catch(() => ({ error: "The Render extraction service returned an unreadable response." }));
+      if (upstream.ok && body?.phase !== "process") {
+        await recordEvent("extract_discovery_page", {
+          keyword: typeof body?.keyword === "string" ? body.keyword.slice(0, 100) : "",
+          country: typeof body?.country === "string" ? body.country.slice(0, 80) : "",
+          offset: Number.isInteger(body?.offset) ? body.offset : 0,
+          candidates: Array.isArray(data?.candidates) ? data.candidates.length : 0,
+        });
+      }
+      return NextResponse.json(data, { status: upstream.status });
+    }
     if (body.phase === "process") {
       const urls = Array.isArray(body.urls) ? body.urls.slice(0, BATCH_SIZE).filter((v: unknown): v is string => typeof v === "string") : [];
       const found = new Map<string, { email: string; website: string; business: string; country: string }>();
