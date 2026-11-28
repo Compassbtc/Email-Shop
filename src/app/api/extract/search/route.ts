@@ -45,7 +45,7 @@ function contactLinks(html: string, base: URL) {
   const links = new Set<string>();
   const anchorRe = /<a\b[^>]*href\s*=\s*["']([^"'#]+)["'][^>]*>([\s\S]*?)<\/a>/gi;
   let match: RegExpExecArray | null;
-  while ((match = anchorRe.exec(html)) && links.size < 3) {
+  while ((match = anchorRe.exec(html)) && links.size < 2) {
     const href = decodeHtml(match[1]);
     const label = (match[2].replace(/<[^>]*>/g, " ") + " " + href).replace(/\s+/g, " ");
     if (!contactPath.test(label)) continue;
@@ -81,7 +81,52 @@ function parseSearchResults(html: string): SearchResult[] {
   return results;
 }
 
-async function searchWeb(query: string): Promise<SearchResult[]> {
+async function searchFreeSerp(query: string): Promise<SearchResult[]> {
+  const endpoint = new URL("https://freeserp.ai/api.php");
+  endpoint.searchParams.set("index", "web");
+  endpoint.searchParams.set("q", query);
+  endpoint.searchParams.set("size", String(MAX_SITES));
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 12000);
+  try {
+    const response = await fetch(endpoint, {
+      signal: controller.signal,
+      cache: "no-store",
+      headers: { "Accept": "application/json", "User-Agent": "EMAIL-SHOP/1.0 (public email discovery)" },
+    });
+    if (!response.ok) throw new Error("FreeSerp search returned HTTP " + response.status);
+    const data: unknown = await response.json();
+    if (!data || typeof data !== "object" || !Array.isArray((data as { results?: unknown }).results)) {
+      throw new Error("FreeSerp returned an unexpected search response.");
+    }
+    const rawResults = (data as { results: unknown[] }).results;
+    const results: SearchResult[] = [];
+    const seenHosts = new Set<string>();
+    for (const raw of rawResults) {
+      if (!raw || typeof raw !== "object") continue;
+      const item = raw as { url?: unknown; title?: unknown; site?: { domain?: unknown } };
+      if (typeof item.url !== "string") continue;
+      try {
+        const target = new URL(item.url);
+        if (!["http:", "https:"].includes(target.protocol)) continue;
+        if (target.hostname === "freeserp.ai" || target.hostname === "duckduckgo.com" || target.hostname.endsWith(".duckduckgo.com")) continue;
+        const host = target.hostname.toLowerCase().replace(/^www\./, "");
+        if (seenHosts.has(host)) continue;
+        seenHosts.add(host);
+        const title = typeof item.title === "string" && item.title.trim()
+          ? item.title.trim()
+          : typeof item.site?.domain === "string" ? item.site.domain : host;
+        results.push({ title: title.slice(0, 180), url: target.toString() });
+        if (results.length >= MAX_SITES) break;
+      } catch { /* Ignore malformed search results. */ }
+    }
+    return results;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function searchDuckDuckGo(query: string): Promise<SearchResult[]> {
   const endpoints = [
     "https://html.duckduckgo.com/html/?" + new URLSearchParams({ q: query }),
     "https://lite.duckduckgo.com/lite/?" + new URLSearchParams({ q: query }),
@@ -97,13 +142,26 @@ async function searchWeb(query: string): Promise<SearchResult[]> {
       const results = parseSearchResults(html);
       if (results.length) return results;
       if (/captcha|anomaly|unusual traffic|bot detection/i.test(html)) {
-        throw new Error("The free search source is temporarily blocking automated searches. Please try again later.");
+        throw new Error("The backup search source is temporarily blocking automated searches.");
       }
     } catch (error: unknown) {
       if (error instanceof Error && /blocking automated searches/.test(error.message)) throw error;
     } finally { clearTimeout(timer); }
   }
-  throw new Error("The free search sources returned no readable website results. Please try again later or enter a website domain directly.");
+  return [];
+}
+
+async function searchWeb(query: string): Promise<SearchResult[]> {
+  let primaryError = "FreeSerp did not return matching websites.";
+  try {
+    const results = await searchFreeSerp(query);
+    if (results.length) return results;
+  } catch (error: unknown) {
+    primaryError = error instanceof Error ? error.message : primaryError;
+  }
+  const backup = await searchDuckDuckGo(query);
+  if (backup.length) return backup;
+  throw new Error(primaryError + " The backup search source also returned no readable results. Try a more specific keyword or enter a domain directly.");
 }
 
 export async function POST(req: NextRequest) {
