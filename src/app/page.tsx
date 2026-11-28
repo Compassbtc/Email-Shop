@@ -83,9 +83,9 @@ export default function Home() {
     try{return JSON.parse(body);}
     catch{return {error:res.ok?"The server returned an unexpected response. Please try again.":`Server error (${res.status}). Please try again later.`};}
   }
-  async function backgroundAction(action:"start"|"status"|"pause"|"resume"|"cancel", startUrls?:string[]){
+  async function backgroundAction(action:"start"|"status"|"pause"|"resume"|"cancel", startUrls?:string[], startDomains?:string[]){
     const urls=startUrls||input.split(/[\s,]+/).filter(Boolean);
-    const res=await fetch("/api/extract/background",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(action==="start"?{action,urls,authorized:backgroundAuthorized}:{action,jobId:backgroundJobId})});
+    const res=await fetch("/api/extract/background",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(action==="start"?{action,urls,approvedDomains:startDomains,authorized:backgroundAuthorized}:{action,jobId:backgroundJobId})});
     const data=await readApiResponse(res);
     if(!res.ok)throw new Error(data.error||"Background extraction request failed.");
     if(data.jobId){setBackgroundJobId(data.jobId);localStorage.setItem(BACKGROUND_JOB_KEY,data.jobId);}
@@ -109,7 +109,7 @@ export default function Home() {
     }
     const urls=[...found.keys()].slice(0,50);
     if(!urls.length)throw new Error("No matching pages were found on the approved domains. Try another keyword or check the domains.");
-    await backgroundAction("start",urls);
+    await backgroundAction("start",urls,domains);
     setNotice("Background keyword search queued: "+urls.length+" matching pages across "+domains.length+" approved domain(s). "+(allCountries?"All countries selected.":"Country: "+searchCountry)+".");
   }
   useEffect(()=>{
