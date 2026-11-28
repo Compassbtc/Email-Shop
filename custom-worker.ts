@@ -29,7 +29,7 @@ async function robotsPermit(url: URL): Promise<boolean> {
   let disallow: string[] = [];
   for (const raw of lines) {
     const line = raw.split("#", 1)[0].trim();
-    const match = line.match(/^([a-z-]+)\\s*:\\s*(.*)$/i);
+    const match = line.match(/^([a-z-]+)\s*:\s*(.*)$/i);
     if (!match) continue;
     const field = match[1].toLowerCase();
     const value = match[2].trim();
