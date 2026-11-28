@@ -4,7 +4,7 @@ import ipaddr from "ipaddr.js";
 
 const PORT = Number(process.env.PORT || 10000);
 const SERVICE_TOKEN = process.env.EXTRACTOR_SERVICE_TOKEN || "";
-const MAX_SITES = 1000;
+const MAX_SITES = 10000;
 const BATCH_SIZE = 5;
 const EMAIL_RE = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
 const EXCLUDED = new Set(["gmail.com","googlemail.com","outlook.com","outlook.co.uk","hotmail.com","hotmail.co.uk","live.com","live.co.uk","msn.com"]);
@@ -94,7 +94,7 @@ async function handle(body){
   }
   const keyword=typeof body?.keyword==="string"?body.keyword.trim().slice(0,100):"";
   const country=typeof body?.country==="string"?body.country.trim().slice(0,80):"";
-  const offset=Number.isInteger(body?.offset)?Math.max(0,Math.min(900,body.offset)):0;
+  const offset=Number.isInteger(body?.offset)?Math.max(0,Math.min(9900,body.offset)):0;
   if(keyword.length<2)throw Object.assign(new Error("Enter a keyword or domain with at least 2 characters."),{status:400});
   const direct=/^(https?:\/\/)?([a-z0-9-]+\.)+[a-z]{2,}([\/\?#].*)?$/i.test(keyword);
   let discovered=[],hasMore=false;
