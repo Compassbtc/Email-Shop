@@ -159,12 +159,13 @@ export default {
         continue;
       }
       if (job.mode !== "pages" || !Array.isArray(job.urls) || job.urls.length < 1 || job.urls.length > 5 || !Number.isInteger(job.startIndex)) { message.ack(); continue; }
+      const batchStart = job.startIndex as number;
       try {
         const state = await redis.get<any>(stateKey);
         if (!state || state.status === "cancelled" || state.status === "paused" || state.status === "failed") { message.ack(); continue; }
-        if (job.startIndex > (state.nextIndex || 0)) { message.retry({ delaySeconds: 15 }); continue; }
+        if (batchStart > (state.nextIndex || 0)) { message.retry({ delaySeconds: 15 }); continue; }
         for (let i = 0; i < job.urls.length; i++) {
-          const index = job.startIndex + i;
+          const index = batchStart + i;
           const latest = await redis.get<any>(stateKey);
           if (!latest || latest.status === "cancelled" || latest.status === "paused" || latest.status === "failed") break;
           if (index < (latest.nextIndex || 0)) continue;
@@ -187,7 +188,7 @@ export default {
         const finalState = await redis.get<any>(stateKey);
         if (finalState && finalState.status !== "paused" && finalState.status !== "cancelled" && finalState.status !== "failed") {
           const completed = Math.min(finalState.nextIndex || 0, finalState.total || 0);
-          await redis.set(stateKey, { ...finalState, status: completed >= finalState.total ? "completed" : "queued", updatedAt: Date.now() }, { ex: 60 * 60 * 24 * 7 });
+          await redis.set(stateKey, { ...finalState, status: completed >= finalState.total && (finalState.discoveryRemaining || 0) === 0 ? "completed" : "queued", updatedAt: Date.now() }, { ex: 60 * 60 * 24 * 7 });
         }
         message.ack();
       } catch (error) {
