@@ -81,7 +81,7 @@ For Git-based deployment, push this folder to a private GitHub repository, then 
 
 ## Keyword and country email search
 
-- The Email Extractor accepts a business keyword or a direct domain, with an optional country.
+- The Email Extractor accepts a business keyword or a direct domain, with an optional country. Select **All Countries** to search without a country filter; this does not guarantee results from every country because coverage depends on the search provider.
 - Keyword discovery calls the FreeSerp structured web-search endpoint first (no API key or signup is currently required by that provider). If it returns no usable results, EMAIL SHOP tries DuckDuckGo's public HTML/Lite search as a fallback.
 - EMAIL SHOP deduplicates candidate domains, checks up to 100 discovered public website targets (search results plus manually supplied URLs), scans each page for visible email addresses, and checks up to one detected same-site contact/about page per result when available.
 - Results include the email, page/business title, website and selected country. The interface exports CSV, Excel (XLSX) and TXT.
@@ -94,19 +94,5 @@ For Git-based deployment, push this folder to a private GitHub repository, then 
 
 - Keyword searches discover up to 100 website candidates and process them in sequential batches of 5 separate Worker requests to avoid per-invocation subrequest limits.
 - One detected same-site contact/about page may be checked per website.
-- The browser displays batch progress and merges/deduplicates emails across batches. Leaving or refreshing the page stops the client-orchestrated run.
+- The browser displays batch progress and merges/deduplicates emails across batches. Saved progress can be resumed manually in the browser; leaving or refreshing the page stops the active run.
 - Search coverage depends on third-party free search providers and is not guaranteed to return 100 candidates for every query.
-
-
-## Authorized background keyword search
-
-- Enter a keyword or business type, then list one or more approved domains (up to 50), separated by commas or new lines. A domain is accepted only when the user confirms ownership or explicit permission to inspect it; this is a user attestation, not independent ownership verification.
-- Choose a country to narrow discovery, or select **All Countries** to omit the country filter. All Countries does not guarantee coverage in every country; results depend on the external search index.
-- Keyword and optional country discovery runs inside the Cloudflare Queue consumer after the job starts. Search results are filtered to the approved domains before page processing. Up to 1,000 matching page URLs are processed per job in batches of 5. Discovery requests retrieve up to 100 candidates per approved domain, subject to the overall 1,000-page job cap.
-- The background API independently validates the approved-domain allowlist and rejects any page URL outside it. Progress, deduplicated results and errors are checkpointed in Upstash Redis for seven days.
-- Pause, resume, cancel and status actions are available from the Extractor. A paused job can be resumed from its last saved URL index.
-- Cloudflare Queues retries failed messages up to five times and sends exhausted messages to `email-shop-extraction-dlq`; the dead-letter consumer automatically requeues a failed batch up to three additional times, resuming from saved progress. Manual Pause and Cancel are never overridden. If all automatic recovery attempts fail, the job is marked failed and can be resumed manually.
-- The custom Worker entry point at `custom-worker.ts` wraps the generated OpenNext fetch handler and adds the queue consumer. The primary queue and dead-letter consumer are configured in `wrangler.jsonc`.
-- Only publicly reachable HTML/text pages are read. The worker checks `robots.txt` and refuses disallowed paths or robots policies it cannot read, and rejects redirects, nonstandard ports, credentials in URLs, private/local destinations, and pages over 450 KB. Website terms, privacy requirements and applicable laws must still be followed.
-- Both keyword discovery and page processing continue on Cloudflare while the user is away. The job cap is 1,000 discovered page URLs, queued in batches of 5; this is a maximum, not a guarantee that 1,000 usable pages exist. Search-provider coverage is not exhaustive; All Countries removes the country filter but cannot guarantee coverage in every country.
-- Background processing is not considered production-ready until a Cloudflare Workers build/preview has passed and the queue consumers are shown as connected in the Cloudflare dashboard.
