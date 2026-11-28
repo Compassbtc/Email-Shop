@@ -51,7 +51,7 @@ export async function POST(req: NextRequest) {
       const country = typeof body.country === "string" ? body.country.trim().slice(0, 80) : "";
       if (keyword.length < 2) return NextResponse.json({ error: "Enter a keyword with at least 2 characters." }, { status: 400 });
       const jobId = crypto.randomUUID();
-      const state = { id: jobId, status: "queued", keyword, country, urls: [], approvedDomains, discoveryRemaining: approvedDomains.length, total: 0, nextIndex: 0, visited: 0, rows: [], errors: [], createdAt: Date.now(), updatedAt: Date.now(), authorized: true };
+      const state = { id: jobId, status: "queued", keyword, country, urls: [], approvedDomains, discoveryRemaining: approvedDomains.length, discoveredDomains: [], total: 0, nextIndex: 0, visited: 0, rows: [], errors: [], createdAt: Date.now(), updatedAt: Date.now(), authorized: true };
       await redis.set(KEY + jobId, state, { ex: 60 * 60 * 24 * 7 });
       try {
         for (const domain of approvedDomains) await queue.send({ jobId, mode: "discover", domain, keyword, country, authorized: true });
@@ -80,6 +80,10 @@ export async function POST(req: NextRequest) {
     if (body.action === "resume") {
       if (state.status === "completed" || state.status === "cancelled") return NextResponse.json({ error: "This job cannot be resumed." }, { status: 409 });
       await enqueueRemaining(jobId, state, queue);
+      const discovered = new Set<string>(state.discoveredDomains || []);
+      for (const domain of (state.approvedDomains || [])) {
+        if (!discovered.has(domain)) await queue.send({ jobId, mode: "discover", domain, keyword: state.keyword, country: state.country, authorized: true });
+      }
       return NextResponse.json({ jobId, status: "queued" });
     }
     return NextResponse.json({ error: "Unsupported action." }, { status: 400 });
