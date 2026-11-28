@@ -121,8 +121,8 @@ export async function POST(req: NextRequest) {
   if (!Array.isArray(body.emails)) {
     return NextResponse.json({ error: "Provide an email array." }, { status: 400 });
   }
-  if (body.emails.length > 100) {
-    return NextResponse.json({ error: "Maximum 100 addresses per request." }, { status: 400 });
+  if (body.emails.length > 1000) {
+    return NextResponse.json({ error: "Maximum 1,000 addresses per request." }, { status: 400 });
   }
 
   try {
@@ -138,7 +138,7 @@ export async function POST(req: NextRequest) {
     const domains = Array.from(new Set(
       normalized.filter((item) => item.format).map((item) => item.domain)
     ));
-    const mxResults = await mapWithConcurrency(domains, 12, async (domain) => ({
+    const mxResults = await mapWithConcurrency(domains, 32, async (domain) => ({
       domain,
       mx: await lookupMx(domain),
     }));
