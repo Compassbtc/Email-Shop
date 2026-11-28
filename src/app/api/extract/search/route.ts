@@ -174,12 +174,19 @@ export async function POST(req: NextRequest) {
     const country = typeof body.country === "string" ? body.country.trim().slice(0, 80) : "";
     if (!keyword || keyword.length < 2) return NextResponse.json({ error: "Enter a keyword or domain with at least 2 characters." }, { status: 400 });
     const directDomain = /^(https?:\/\/)?([a-z0-9-]+\.)+[a-z]{2,}([\/\?#].*)?$/i.test(keyword);
-    const discovered = directDomain
-      ? [{ title: keyword, url: /^https?:\/\//i.test(keyword) ? keyword : "https://" + keyword }]
-      : await searchWeb([keyword, country, "business company contact email"].filter(Boolean).join(" "));
     const suppliedUrls = Array.isArray(body.urls)
       ? body.urls.slice(0, 10).filter((value: unknown): value is string => typeof value === "string" && value.trim().length > 0)
       : [];
+    let discovered: SearchResult[] = [];
+    if (directDomain) {
+      discovered = [{ title: keyword, url: /^https?:\/\//i.test(keyword) ? keyword : "https://" + keyword }];
+    } else {
+      try {
+        discovered = await searchWeb([keyword, country, "business company contact email"].filter(Boolean).join(" "));
+      } catch (error: unknown) {
+        if (!suppliedUrls.length) throw error;
+      }
+    }
     const supplied = suppliedUrls.map((url: string) => ({ title: url.slice(0, 180), url: url.trim() }));
     const seenHosts = new Set<string>();
     const candidates = [...supplied, ...discovered].filter((item) => {
