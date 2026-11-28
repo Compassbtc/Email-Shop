@@ -29,7 +29,7 @@ async function enqueueRemaining(jobId: string, state: any, queue: any) {
 }
 
 export async function POST(req: NextRequest) {
-  const blocked = await guard(req, 5);
+  const blocked = await guard(req, 30);
   if (blocked) return blocked;
   if (!(await isToolEnabled("extractor"))) return NextResponse.json({ error: "Email Extractor is temporarily disabled." }, { status: 503 });
   const redis = getRedis();
