@@ -93,6 +93,22 @@ export default function Home() {
     else setBackgroundStatus(data);
     return data;
   }
+  async function resumeSavedExtractionInBackground(){
+    if(!savedExtractJob)throw new Error("There is no saved extraction to resume.");
+    if(!backgroundAuthorized)throw new Error("Confirm that you own or have explicit permission to inspect every approved domain.");
+    const domains=[...new Set(approvedDomains.split(/[\\s,;]+/).map(value=>value.trim().toLowerCase().replace(/^https?:\\/\\//,"").replace(/^www\\./,"").replace(/\\/$/,"")).filter(Boolean))];
+    if(!domains.length)throw new Error("Enter the domains you own or are authorized to inspect.");
+    if(domains.length>50)throw new Error("You can approve up to 50 domains per job.");
+    for(const domain of domains){if(!/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,}$/i.test(domain))throw new Error("Invalid domain: "+domain);}
+    const remaining=savedExtractJob.candidates.slice(savedExtractJob.nextIndex).map(candidate=>candidate.url);
+    if(!remaining.length)throw new Error("This saved extraction has no remaining websites.");
+    const res=await fetch("/api/extract/background",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"start-pages",urls:remaining,approvedDomains:domains,authorized:true,keyword:savedExtractJob.keyword,country:savedExtractJob.country,rows:savedExtractJob.rows})});
+    const data=await readApiResponse(res);
+    if(!res.ok)throw new Error(data.error||"Could not resume this extraction in the background.");
+    setBackgroundJobId(data.jobId);localStorage.setItem(BACKGROUND_JOB_KEY,data.jobId);
+    localStorage.removeItem(EXTRACT_JOB_KEY);setSavedExtractJob(null);
+    setNotice("Your saved run has been transferred to Cloudflare. "+data.total+" remaining websites are queued in batches of 5. It can continue while you are away.");
+  }
   async function startKeywordBackground(){
     const domains=[...new Set(approvedDomains.split(/[\s,;]+/).map(value=>value.trim().toLowerCase().replace(/^https?:\/\//,"").replace(/^www\./,"").replace(/\/$/,"")).filter(Boolean))];
     if(!searchKeyword.trim())throw new Error("Enter a keyword or business type first.");
@@ -271,7 +287,7 @@ export default function Home() {
         {tool!=="extract"&&tool!=="send"&&<div className="hint">Detected {emails.length} unique email address(es).</div>}
         {tool==="extract"&&<div className="hint">Background keyword jobs search only the approved domains, then run on Cloudflare Queues. Jobs are checkpointed in Redis and retried automatically.</div>}
         {tool==="extract"&&savedExtractCollection&&<div className="notice"><b>Saved email collection</b><p>{savedExtractCollection.rows.length} unique email address(es) retained. The collection stays here until you press Clear. Downloading does not delete it.</p></div>}
-        {tool==="extract"&&savedExtractJob&&<div className="notice"><b>Saved extraction available</b><p>{savedExtractJob.nextIndex} of {savedExtractJob.candidates.length} websites completed. Your previous results are stored on this device.</p><button className="secondary" type="button" disabled={busy} onClick={()=>processSavedExtraction(savedExtractJob)}>Resume extraction →</button> <button className="secondary" type="button" disabled={busy} onClick={()=>{localStorage.removeItem(EXTRACT_JOB_KEY);setSavedExtractJob(null);setNotice("Saved extraction cleared.");}}>Discard saved run</button></div>}
+        {tool==="extract"&&savedExtractJob&&<div className="notice"><b>Saved extraction available</b><p>{savedExtractJob.nextIndex} of {savedExtractJob.candidates.length} websites completed. Your previous results are stored on this device.</p><p>To continue while you are away, enter the domains you own or are authorized to inspect above and confirm permission. Only saved pages on those domains will be resumed.</p><button className="secondary" type="button" disabled={busy||!backgroundAuthorized} onClick={async()=>{try{setBusy(true);await resumeSavedExtractionInBackground();}catch(e:any){setNotice(e.message);}finally{setBusy(false);}}}>Resume in background →</button> <button className="secondary" type="button" disabled={busy} onClick={()=>{localStorage.removeItem(EXTRACT_JOB_KEY);setSavedExtractJob(null);setNotice("Saved extraction cleared.");}}>Discard saved run</button></div>}
         <div className="actions"><button className="primary" onClick={run} disabled={busy}>{busy?"Processing…":tool==="send"?"Send campaign":tool==="extract"?"Extract emails":tool==="verify"?"Verify emails":"Sort emails"} <span>→</span></button><button className="secondary" onClick={()=>{setInput("");setOutput("");setNotice("");setFileName("");if(tool==="extract"){if(backgroundJobId){void fetch("/api/extract/background",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"cancel",jobId:backgroundJobId})});setBackgroundJobId("");localStorage.removeItem(BACKGROUND_JOB_KEY);setBackgroundStatus(null);}localStorage.removeItem(EXTRACT_COLLECTION_KEY);localStorage.removeItem(EXTRACT_JOB_KEY);setSavedExtractCollection(null);setSavedExtractJob(null);setResultRows([]);setExtractProgress({done:0,total:0});}setSmtp({host:"",port:"587",username:"",password:"",fromEmail:"",fromName:""});setMessage("");setPlainText("");}}>Clear</button></div>
         {notice&&<div className="notice">{notice}{busy&&extractProgress.total>0&&<div style={{marginTop:10}}><progress value={extractProgress.done} max={extractProgress.total} style={{width:"100%"}}/><small>{extractProgress.done} / {extractProgress.total} websites processed</small></div>}</div>}
         {output&&<div className="results"><div className="resultTop"><b>Results</b><div className="downloadActions"><button className="secondary small" onClick={()=>download("csv")}>CSV ↓</button><button className="secondary small" onClick={()=>download("xlsx")}>Excel ↓</button><button className="secondary small" onClick={()=>download("txt")}>TXT ↓</button></div></div><pre>{output}</pre></div>}
