@@ -62,6 +62,37 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ jobId, status: "queued", total: 0, domains: approvedDomains.length });
     }
 
+    if (body.action === "start-pages") {
+      if (body.authorized !== true) return NextResponse.json({ error: "Confirm that you own or have explicit permission to inspect every approved website domain." }, { status: 400 });
+      if (!Array.isArray(body.approvedDomains) || body.approvedDomains.length < 1 || body.approvedDomains.length > 50 ||
+          !body.approvedDomains.every((value: unknown) => typeof value === "string" && /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,}$/i.test(value))) {
+        return NextResponse.json({ error: "Submit 1 to 50 valid approved domains." }, { status: 400 });
+      }
+      if (!Array.isArray(body.urls) || body.urls.length < 1 || body.urls.length > MAX_URLS || !body.urls.every(validSubmittedUrl)) {
+        return NextResponse.json({ error: "Submit up to 1,000 valid website URLs to resume." }, { status: 400 });
+      }
+      const approvedDomains = [...new Set(body.approvedDomains.map((value: string) => value.toLowerCase().replace(/^www\\./, "")))];
+      const urls = [...new Set((body.urls as string[]).filter((raw) => {
+        try {
+          const host = new URL(raw).hostname.toLowerCase().replace(/^www\\./, "");
+          return approvedDomains.some((domain) => host === domain || host.endsWith("." + domain));
+        } catch { return false; }
+      }))].slice(0, MAX_URLS);
+      if (!urls.length) return NextResponse.json({ error: "None of the saved pages match your approved domains. Check the domain list." }, { status: 400 });
+      const jobId = crypto.randomUUID();
+      const state = { id: jobId, status: "queued", keyword: typeof body.keyword === "string" ? body.keyword.slice(0, 100) : "Resumed saved extraction", country: typeof body.country === "string" ? body.country.slice(0, 80) : "", urls, approvedDomains, discoveryRemaining: 0, discoveredDomains: approvedDomains, total: urls.length, nextIndex: 0, visited: 0, rows: Array.isArray(body.rows) ? body.rows.slice(0, 10000) : [], errors: [], createdAt: Date.now(), updatedAt: Date.now(), authorized: true };
+      await redis.set(KEY + jobId, state, { ex: 60 * 60 * 24 * 7 });
+      try {
+        for (let start = 0; start < urls.length; start += 5) {
+          await queue.send({ jobId, mode: "pages", urls: urls.slice(start, start + 5), startIndex: start, authorized: true });
+        }
+      } catch (error) {
+        await redis.set(KEY + jobId, { ...state, status: "paused", error: "Queue publishing failed. Resume this job to retry.", updatedAt: Date.now() }, { ex: 60 * 60 * 24 * 7 });
+        throw error;
+      }
+      return NextResponse.json({ jobId, status: "queued", total: urls.length, approvedDomains });
+    }
+
     const jobId = typeof body.jobId === "string" ? body.jobId : "";
     if (!/^[0-9a-f-]{36}$/i.test(jobId)) return NextResponse.json({ error: "A valid job ID is required." }, { status: 400 });
     const state = await redis.get<any>(KEY + jobId);
