@@ -10,6 +10,8 @@ const excludedMailboxDomains = new Set([
 type ExtractRow = {email:string;website:string;business:string;country:string};
 type SavedExtractJob = {version:1;keyword:string;country:string;candidates:{title:string;url:string}[];nextIndex:number;rows:ExtractRow[];errors:string[];visited:number;updatedAt:number};
 const EXTRACT_JOB_KEY = "email-shop-extract-job-v1";
+const EXTRACT_COLLECTION_KEY = "email-shop-extract-collection-v1";
+type SavedExtractCollection = {version:1;rows:ExtractRow[];updatedAt:number};
 const EXTRACT_BATCH_SIZE = 1;
 const emailPattern = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
 const toolNames:Record<Tool,string>={extract:"Email Extractor",verify:"Email Verifier",sort:"Email Sorter",send:"Email Sender"};
@@ -20,6 +22,7 @@ export default function Home() {
   const [searchKeyword,setSearchKeyword]=useState(""),[searchCountry,setSearchCountry]=useState("");
   const [resultRows,setResultRows]=useState<{email:string;website:string;business:string;country:string}[]>([]);
   const [savedExtractJob,setSavedExtractJob]=useState<SavedExtractJob|null>(null);
+  const [savedExtractCollection,setSavedExtractCollection]=useState<SavedExtractCollection|null>(null);
   const [smtp,setSmtp]=useState({host:"",port:"587",username:"",password:"",fromEmail:"",fromName:""});
   const [htmlMode,setHtmlMode]=useState(true),[preview,setPreview]=useState(false);
   const [plainText,setPlainText]=useState("");
@@ -32,7 +35,7 @@ export default function Home() {
   },[input]);
   const [enabled,setEnabled]=useState<Record<Tool,boolean>>({extract:true,verify:true,sort:true,send:true});
   useEffect(()=>{fetch("/api/tools/status",{cache:"no-store"}).then(r=>r.ok?r.json():null).then(d=>{if(d)setEnabled({extract:d.extractor,verify:d.verifier,sort:d.sorter,send:d.sender});}).catch(()=>{});},[]);
-  useEffect(()=>{try{const raw=localStorage.getItem(EXTRACT_JOB_KEY);if(raw){const job=JSON.parse(raw) as SavedExtractJob;if(job?.version===1&&Array.isArray(job.candidates)&&Number.isInteger(job.nextIndex)&&job.nextIndex>=0&&job.nextIndex<=job.candidates.length){setSavedExtractJob(job);setResultRows(job.rows||[]);setExtractProgress({done:job.nextIndex,total:job.candidates.length});}}}catch{localStorage.removeItem(EXTRACT_JOB_KEY);}},[]);
+  useEffect(()=>{try{const saved=localStorage.getItem(EXTRACT_COLLECTION_KEY);if(saved){const collection=JSON.parse(saved) as SavedExtractCollection;if(collection?.version===1&&Array.isArray(collection.rows)){setSavedExtractCollection(collection);setResultRows(collection.rows);}}const raw=localStorage.getItem(EXTRACT_JOB_KEY);if(raw){const job=JSON.parse(raw) as SavedExtractJob;if(job?.version===1&&Array.isArray(job.candidates)&&Number.isInteger(job.nextIndex)&&job.nextIndex>=0&&job.nextIndex<=job.candidates.length){setSavedExtractJob(job);setResultRows(job.rows||[]);setExtractProgress({done:job.nextIndex,total:job.candidates.length});}}}catch{localStorage.removeItem(EXTRACT_JOB_KEY);}},[]);
 
   function extractEmails(text:string){
     const cleaned=text.replace(/u003e(?=[A-Z0-9._%+-]+@)/gi,"").replace(/%20(?=[A-Z0-9._%+-]+@)/gi,"");
@@ -94,6 +97,9 @@ export default function Home() {
         errors.push(...(data.errors||[]));visited+=data.sitesVisited||0;
         job={...job,nextIndex:Math.min(i+batch.length,job.candidates.length),rows:[...collected.values()],errors,visited,updatedAt:Date.now()};
         localStorage.setItem(EXTRACT_JOB_KEY,JSON.stringify(job));
+        const collection:SavedExtractCollection={version:1,rows:job.rows,updatedAt:Date.now()};
+        localStorage.setItem(EXTRACT_COLLECTION_KEY,JSON.stringify(collection));
+        setSavedExtractCollection(collection);
         setSavedExtractJob(job);
         setResultRows(job.rows);
         setExtractProgress({done:job.nextIndex,total:job.candidates.length});
@@ -103,8 +109,10 @@ export default function Home() {
       setResultRows(rows);
       setOutput(["EMAIL,BUSINESS,WEBSITE,COUNTRY",...rows.map((r)=>[r.email,r.business,r.website,r.country].map((v)=>'"'+String(v||"").replace(/"/g,'""')+'"').join(","))].join("\n"));
       localStorage.removeItem(EXTRACT_JOB_KEY);
+      const collection:SavedExtractCollection={version:1,rows,updatedAt:Date.now()};
+      try{localStorage.setItem(EXTRACT_COLLECTION_KEY,JSON.stringify(collection));setSavedExtractCollection(collection);}catch{/* Keep current-page results if device storage is full. */}
       setSavedExtractJob(null);
-      setNotice(`Completed: ${rows.length} unique email(s) from ${visited} accessible websites. ${errors.length?`${errors.length} page(s) could not be checked. ${errors.slice(0,3).join(" | ")}`:""}`);
+      setNotice(`This keyword search is complete: ${visited} accessible websites checked. Your collection now has ${rows.length} unique email(s). Enter another keyword to continue, or download your collection. ${errors.length?`${errors.length} page(s) could not be checked.`:""}`);
     }catch(e:any){
       job={...job,rows:[...collected.values()],errors,visited,updatedAt:Date.now()};
       try{localStorage.setItem(EXTRACT_JOB_KEY,JSON.stringify(job));setSavedExtractJob(job);}catch{/* Keep current-page state if browser storage is full. */}
@@ -113,7 +121,7 @@ export default function Home() {
   }
   async function run(){
     if(!enabled[tool]){setNotice("This tool is temporarily disabled.");return;}
-    setBusy(true);setNotice("");setOutput("");setResultRows([]);
+    setBusy(true);setNotice("");if(tool!=="extract"){setOutput("");setResultRows([]);}
     try{
       if(tool==="sort"){
         const all=extractEmails(input);
@@ -134,7 +142,8 @@ ${domains.join("\n")}`);
           const discover=await fetch("/api/extract/search",{method:"POST",headers,body:JSON.stringify({keyword:searchKeyword,country:searchCountry,urls:input.split(/[\s,]+/).filter(Boolean).slice(0,10)})});
           const plan=await readApiResponse(discover);if(!discover.ok)throw new Error(plan.error||"Website discovery failed.");
           const candidates=plan.candidates||[];if(!candidates.length)throw new Error(plan.message||"No websites were discovered.");
-          const job:SavedExtractJob={version:1,keyword:searchKeyword,country:searchCountry,candidates,nextIndex:0,rows:[],errors:[],visited:0,updatedAt:Date.now()};
+          const existingRows=resultRows.length?resultRows:(savedExtractCollection?.rows||[]);
+          const job:SavedExtractJob={version:1,keyword:searchKeyword,country:searchCountry,candidates,nextIndex:0,rows:existingRows,errors:[],visited:0,updatedAt:Date.now()};
           setExtractProgress({done:0,total:candidates.length});
           setSavedExtractJob(job);
           try{localStorage.setItem(EXTRACT_JOB_KEY,JSON.stringify(job));}catch{throw new Error("Browser storage is full. Clear some device storage before starting a resumable 1,000-site run.");}
@@ -182,6 +191,7 @@ ${domains.join("\n")}`);
     else if(format==="txt"){blob=new Blob([resultRows.length?resultRows.map(r=>r.email).join("\n"):output],{type:"text/plain;charset=utf-8"});}
     else {blob=new Blob([output],{type:"text/csv;charset=utf-8"});}
     const url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download=`email-shop-${tool}-results.${format}`;a.click();URL.revokeObjectURL(url);
+    if(tool==="extract"){localStorage.removeItem(EXTRACT_COLLECTION_KEY);setSavedExtractCollection(null);setResultRows([]);setOutput("");setNotice("Your extraction file has been downloaded. The saved collection has been cleared; you can start a fresh keyword search.");}
   }
   const descriptions:Record<Tool,string>={extract:"Find email addresses published on websites you are authorized to inspect.",verify:"Check address syntax, domain and DNS mail records. Mailbox existence cannot be guaranteed.",sort:"Deduplicate and organize email addresses by domain.",send:"Send HTML or plain-text email using your own SMTP account. No registration required."};
   return <main className="shell">
@@ -193,7 +203,7 @@ ${domains.join("\n")}`);
         {tool==="extract"&&<div className="smtpGrid searchFields"><div><label>Keyword / Business type</label><input value={searchKeyword} onChange={e=>setSearchKeyword(e.target.value)} placeholder="e.g. Real estate companies or example.com"/></div><div><label>Country (optional)</label><input value={searchCountry} onChange={e=>setSearchCountry(e.target.value)} placeholder="e.g. Nigeria"/></div></div>}
         <label>{tool==="extract"?"Or paste website URLs (optional)":tool==="send"?"Recipient email addresses":"Email addresses or text"}</label>
         <textarea value={input} onChange={e=>setInput(e.target.value)} placeholder={tool==="extract"?"https://example.com\nhttps://another-site.com":"Paste email addresses, a list, or text containing email addresses…"} rows={tool==="send"?4:tool==="extract"?4:8}/>
-        {tool==="extract"&&<div className="hint">Search up to 1,000 discovered websites. EMAIL SHOP processes 1 at a time and checks one detected contact/about page per website. You can also add up to 10 manual URLs.</div>}
+        {tool==="extract"&&<div className="hint">Each keyword search checks up to 1,000 websites. When it finishes, enter another keyword to continue adding to the same collection. Duplicate addresses are removed. Your collection stays saved on this device until you download it or clear it.</div>}
         <div className="fileRow"><label className="uploadLabel">＋ Upload TXT / CSV / Excel <input type="file" accept=".txt,.csv,.xls,.xlsx" onChange={e=>handleFile(e.target.files?.[0])}/></label><span>{fileName?`Loaded: ${fileName}`:"Maximum file size: 5 MB"}</span></div>
         {tool==="send"&&<><label>Subject</label><input value={subject} onChange={e=>setSubject(e.target.value)} placeholder="Your subject line"/><div className="smtpBox"><h3>Your SMTP settings</h3><p>These details are used only for this session and the current request. They are not saved in EMAIL SHOP.</p>
           <div className="smtpGrid"><div><label>SMTP Host</label><input value={smtp.host} onChange={e=>setSmtp({...smtp,host:e.target.value})} placeholder="smtp.example.com"/></div><div><label>SMTP Port</label><select value={smtp.port} onChange={e=>setSmtp({...smtp,port:e.target.value})}><option value="587">587 – STARTTLS</option><option value="465">465 – SSL/TLS</option></select></div>
@@ -204,7 +214,8 @@ ${domains.join("\n")}`);
           {htmlMode?<><label>HTML email content</label><textarea value={message} onChange={e=>setMessage(e.target.value)} rows={9} placeholder="<h1>Hello!</h1><p>Write your HTML email here.</p>"/>{preview&&<div className="htmlPreview"><iframe title="HTML email preview" sandbox="" srcDoc={message}/></div>}<label>Plain-text fallback (optional)</label><textarea value={plainText} onChange={e=>setPlainText(e.target.value)} rows={3} placeholder="Plain-text version for email clients that do not display HTML."/></>:<><label>Message</label><textarea value={message} onChange={e=>setMessage(e.target.value)} rows={7} placeholder="Write your plain-text email…"/></>}
           <label className="consent"><input type="checkbox" checked={consent} onChange={e=>setConsent(e.target.checked)}/> I confirm all recipients opted in and this message includes clear unsubscribe instructions.</label><div className="hint">No fixed recipient quota from EMAIL SHOP. Your SMTP provider's sending limits apply.</div></>}
         {tool!=="extract"&&tool!=="send"&&<div className="hint">Detected {emails.length} unique email address(es).</div>}
-        {tool==="extract"&&<div className="hint">Discover up to 1,000 websites, processed one at a time. One contact/about page per website. Progress is saved on this device so you can resume after leaving or losing connection. Public HTML/text pages only; redirects are blocked.</div>}
+        {tool==="extract"&&<div className="hint">Each search is limited to 1,000 discovered websites and is processed in small batches to reduce CPU use. You can run more keyword searches and keep accumulating unique results before downloading CSV, Excel or TXT. Active progress and completed collections are saved on this device. Public HTML/text pages only; redirects are blocked.</div>}
+        {tool==="extract"&&savedExtractCollection&&<div className="notice"><b>Saved email collection</b><p>{savedExtractCollection.rows.length} unique email address(es) retained. The collection stays here until download.</p></div>}
         {tool==="extract"&&savedExtractJob&&<div className="notice"><b>Saved extraction available</b><p>{savedExtractJob.nextIndex} of {savedExtractJob.candidates.length} websites completed. Your previous results are stored on this device.</p><button className="secondary" type="button" disabled={busy} onClick={()=>processSavedExtraction(savedExtractJob)}>Resume extraction →</button> <button className="secondary" type="button" disabled={busy} onClick={()=>{localStorage.removeItem(EXTRACT_JOB_KEY);setSavedExtractJob(null);setNotice("Saved extraction cleared.");}}>Discard saved run</button></div>}
         <div className="actions"><button className="primary" onClick={run} disabled={busy}>{busy?"Processing…":tool==="send"?"Send campaign":tool==="extract"?"Extract emails":tool==="verify"?"Verify emails":"Sort emails"} <span>→</span></button><button className="secondary" onClick={()=>{setInput("");setOutput("");setNotice("");setFileName("");setSmtp({host:"",port:"587",username:"",password:"",fromEmail:"",fromName:""});setMessage("");setPlainText("");}}>Clear</button></div>
         {notice&&<div className="notice">{notice}{busy&&extractProgress.total>0&&<div style={{marginTop:10}}><progress value={extractProgress.done} max={extractProgress.total} style={{width:"100%"}}/><small>{extractProgress.done} / {extractProgress.total} websites processed</small></div>}</div>}
