@@ -96,3 +96,15 @@ For Git-based deployment, push this folder to a private GitHub repository, then 
 - One detected same-site contact/about page may be checked per website.
 - The browser displays batch progress and merges/deduplicates emails across batches. Leaving or refreshing the page stops the client-orchestrated run.
 - Search coverage depends on third-party free search providers and is not guaranteed to return 100 candidates for every query.
+
+
+## Authorized background extraction
+
+- Background extraction is a separate mode for exact HTTP/HTTPS URLs pasted by the user. It does not run keyword searches or automatically discover additional websites in the background.
+- Before starting, the user must confirm that they own or have explicit permission to inspect every submitted website. This is a user attestation, not independent ownership verification.
+- Each job accepts 1–50 URLs. Cloudflare Queues processes batches of up to five URLs; progress, deduplicated results, and errors are checkpointed in Upstash Redis for seven days.
+- Pause, resume, cancel, and status actions are available from the Extractor. A paused job can be resumed from its last saved URL index.
+- Cloudflare Queues retries failed messages up to five times and sends exhausted messages to `email-shop-extraction-dlq`; the dead-letter consumer marks the affected job as failed.
+- The custom Worker entry point at `custom-worker.ts` wraps the generated OpenNext fetch handler and adds the queue consumer. The primary queue and dead-letter consumer are configured in `wrangler.jsonc`.
+- Only publicly reachable HTML/text pages are read. Redirects, nonstandard ports, credentials in URLs, private/local destinations, and pages over 450 KB are rejected. Website terms, robots rules, privacy requirements, and applicable laws must still be followed.
+- Background processing is not considered production-ready until a Cloudflare Workers build/preview has passed and the queue consumers are shown as connected in the Cloudflare dashboard.
