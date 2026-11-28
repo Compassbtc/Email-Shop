@@ -98,13 +98,15 @@ For Git-based deployment, push this folder to a private GitHub repository, then 
 - Search coverage depends on third-party free search providers and is not guaranteed to return 100 candidates for every query.
 
 
-## Authorized background extraction
+## Authorized background keyword search
 
-- Background extraction is a separate mode for exact HTTP/HTTPS URLs pasted by the user. It does not run keyword searches or automatically discover additional websites in the background.
-- Before starting, the user must confirm that they own or have explicit permission to inspect every submitted website. This is a user attestation, not independent ownership verification.
-- Each job accepts 1–50 URLs. Cloudflare Queues processes batches of up to five URLs; progress, deduplicated results, and errors are checkpointed in Upstash Redis for seven days.
-- Pause, resume, cancel, and status actions are available from the Extractor. A paused job can be resumed from its last saved URL index.
+- Enter a keyword or business type, then list one or more approved domains (up to 50), separated by commas or new lines. A domain is accepted only when the user confirms ownership or explicit permission to inspect it; this is a user attestation, not independent ownership verification.
+- Choose a country to narrow discovery, or select **All Countries** to omit the country filter. All Countries does not guarantee coverage in every country; results depend on the external search index.
+- Search discovery runs when the user starts the job. Results are filtered to the approved domains before they are submitted to Cloudflare Queues. Up to 50 matching page URLs are processed per job.
+- The background API independently validates the approved-domain allowlist and rejects any page URL outside it. Progress, deduplicated results and errors are checkpointed in Upstash Redis for seven days.
+- Pause, resume, cancel and status actions are available from the Extractor. A paused job can be resumed from its last saved URL index.
 - Cloudflare Queues retries failed messages up to five times and sends exhausted messages to `email-shop-extraction-dlq`; the dead-letter consumer marks the affected job as failed.
 - The custom Worker entry point at `custom-worker.ts` wraps the generated OpenNext fetch handler and adds the queue consumer. The primary queue and dead-letter consumer are configured in `wrangler.jsonc`.
-- Only publicly reachable HTML/text pages are read. Redirects, nonstandard ports, credentials in URLs, private/local destinations, and pages over 450 KB are rejected. Website terms, robots rules, privacy requirements, and applicable laws must still be followed.
+- Only publicly reachable HTML/text pages are read. The worker checks `robots.txt` and refuses disallowed paths or robots policies it cannot read, and rejects redirects, nonstandard ports, credentials in URLs, private/local destinations, and pages over 450 KB. Website terms, privacy requirements and applicable laws must still be followed.
+- Search discovery happens before the job is queued; Cloudflare continues processing the discovered pages while the user is away. Search-provider coverage is not exhaustive.
 - Background processing is not considered production-ready until a Cloudflare Workers build/preview has passed and the queue consumers are shown as connected in the Cloudflare dashboard.
