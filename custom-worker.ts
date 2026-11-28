@@ -56,7 +56,7 @@ async function inspectUrl(rawUrl: string) {
 
 export default {
   fetch: openNextHandler.fetch,
-  async queue(batch: MessageBatch<Env extends never ? never : { jobId: string; urls: string[]; startIndex: number; authorized: true }>, env: Env) {
+  async queue(batch, env) {
     if (!env.UPSTASH_REDIS_REST_URL || !env.UPSTASH_REDIS_REST_TOKEN) throw new Error("Background extraction storage is not configured.");
     const redis = new Redis({ url: env.UPSTASH_REDIS_REST_URL, token: env.UPSTASH_REDIS_REST_TOKEN });
     for (const message of batch.messages) {
