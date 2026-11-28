@@ -82,7 +82,7 @@ export default function Home() {
     catch{return {error:res.ok?"The server returned an unexpected response. Please try again.":`Server error (${res.status}). Please try again later.`};}
   }
   async function backgroundAction(action:"start"|"status"|"pause"|"resume"|"cancel"){
-    const urls=input.split(/[\\s,]+/).filter(Boolean);
+    const urls=input.split(/[\s,]+/).filter(Boolean);
     const res=await fetch("/api/extract/background",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(action==="start"?{action,urls,authorized:backgroundAuthorized}:{action,jobId:backgroundJobId})});
     const data=await readApiResponse(res);
     if(!res.ok)throw new Error(data.error||"Background extraction request failed.");
