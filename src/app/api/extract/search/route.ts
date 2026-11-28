@@ -178,30 +178,42 @@ export async function POST(req: NextRequest) {
     if (body.phase === "process") {
       const urls = Array.isArray(body.urls) ? body.urls.slice(0, BATCH_SIZE).filter((v: unknown): v is string => typeof v === "string") : [];
       const found = new Map<string, { email: string; website: string; business: string; country: string }>();
-      const errors: string[] = []; let sitesVisited = 0;
+      const errors: string[] = [];
+      let sitesVisited = 0;
       await Promise.all(urls.map(async (rawUrl) => {
         try {
-          const page = await fetchPublicPage(rawUrl); sitesVisited++;
-          const add = (html: string) => { for (const email of emailsIn(html)) if (!found.has(email)) found.set(email, { email, website: page.url.origin, business: page.url.hostname, country: typeof body.country === "string" ? body.country.slice(0, 80) : "" }); };
+          const page = await fetchPublicPage(rawUrl);
+          sitesVisited++;
+          const add = (html: string) => {
+            for (const email of emailsIn(html)) if (!found.has(email)) {
+              found.set(email, { email, website: page.url.origin, business: page.url.hostname, country: typeof body.country === "string" ? body.country.slice(0, 80) : "" });
+            }
+          };
           add(page.html);
           for (const contact of contactLinks(page.html, page.url)) {
-            try { const contactPage = await fetchPublicPage(contact); add(contactPage.html); }
-            catch (error: unknown) { errors.push(contact + ": " + (error instanceof Error ? error.message : "contact page unavailable")); }
+            try {
+              const contactPage = await fetchPublicPage(contact);
+              add(contactPage.html);
+            } catch (error: unknown) {
+              errors.push(contact + ": " + (error instanceof Error ? error.message : "contact page unavailable"));
+            }
           }
-        } catch (error: unknown) { errors.push(rawUrl + ": " + (error instanceof Error ? error.message : "Could not fetch")); }
+        } catch (error: unknown) {
+          errors.push(rawUrl + ": " + (error instanceof Error ? error.message : "Could not fetch"));
+        }
       }));
       return NextResponse.json({ emails: [...found.values()], sitesVisited, errors: errors.slice(0, 10) });
     }
     const keyword = typeof body.keyword === "string" ? body.keyword.trim().slice(0, 100) : "";
     const country = typeof body.country === "string" ? body.country.trim().slice(0, 80) : "";
     if (!keyword || keyword.length < 2) return NextResponse.json({ error: "Enter a keyword or domain with at least 2 characters." }, { status: 400 });
-    const directDomain = /^(https?:\/\/)?([a-z0-9-]+\.)+[a-z]{2,}([\/\?#].*)?$/i.test(keyword);
+    const directDomain = /^(https?:\\/\\/)?([a-z0-9-]+\\.)+[a-z]{2,}([\\/\\?#].*)?$/i.test(keyword);
     const suppliedUrls = Array.isArray(body.urls)
       ? body.urls.slice(0, 10).filter((value: unknown): value is string => typeof value === "string" && value.trim().length > 0)
       : [];
     let discovered: SearchResult[] = [];
     if (directDomain) {
-      discovered = [{ title: keyword, url: /^https?:\/\//i.test(keyword) ? keyword : "https://" + keyword }];
+      discovered = [{ title: keyword, url: /^https?:\\/\\//i.test(keyword) ? keyword : "https://" + keyword }];
     } else {
       try {
         discovered = await searchWeb([keyword, country, "business company contact email"].filter(Boolean).join(" "));
@@ -213,7 +225,7 @@ export async function POST(req: NextRequest) {
     const seenHosts = new Set<string>();
     const candidates = [...supplied, ...discovered].filter((item) => {
       try {
-        const host = new URL(item.url).hostname.toLowerCase().replace(/^www\./, "");
+        const host = new URL(item.url).hostname.toLowerCase().replace(/^www\\./, "");
         if (seenHosts.has(host)) return false;
         seenHosts.add(host);
         return true;
@@ -221,21 +233,10 @@ export async function POST(req: NextRequest) {
     }).slice(0, MAX_SITES);
     if (!candidates.length) {
       await recordEvent("extract_search", { keyword, country, sites: 0, found: 0 });
-      return NextResponse.json({ emails: [], sitesVisited: 0, candidates: 0, errors: [], message: "No matching websites were returned by the free search source. Try another keyword or a domain." });
+      return NextResponse.json({ candidates: [], totalCandidates: 0, batchSize: BATCH_SIZE, message: "No matching websites were returned by the free search source. Try a more specific keyword or enter a domain." });
     }
+    await recordEvent("extract_discovery", { keyword, country, candidates: candidates.length });
     return NextResponse.json({ candidates, totalCandidates: candidates.length, batchSize: BATCH_SIZE });
-  } catch (error: unknown) {
-            errors.push(new URL(contact).hostname + ": " + (error instanceof Error ? error.message : "contact page unavailable"));
-          }
-        }
-      } catch (error: unknown) {
-        errors.push(item.url + ": " + (error instanceof Error ? error.message : "Could not fetch"));
-      }
-    }));
-    const emails = [...found.values()];
-    await recordEvent("extract_search", { keyword, country, sites: sitesVisited, found: emails.length });
-    return NextResponse.json({ emails, sitesVisited, candidates: candidates.length, errors: errors.slice(0, 10),
-      message: emails.length ? undefined : "No public email addresses were found on the websites checked." });
   } catch (error: unknown) {
     return NextResponse.json({ error: error instanceof Error ? error.message : "Search extraction failed." }, { status: 502 });
   }
