@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { guard } from "@/lib/api";
 import { recordEvent, isToolEnabled } from "@/lib/limits";
 
-const syntax = /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/;
+const syntax = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 type DnsAnswer = { type?: number; data?: string };
 type DnsResponse = { Status?: number; Answer?: DnsAnswer[] };
