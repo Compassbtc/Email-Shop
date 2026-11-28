@@ -83,9 +83,9 @@ export default function Home() {
     try{return JSON.parse(body);}
     catch{return {error:res.ok?"The server returned an unexpected response. Please try again.":`Server error (${res.status}). Please try again later.`};}
   }
-  async function backgroundAction(action:"start"|"status"|"pause"|"resume"|"cancel", startUrls?:string[], startDomains?:string[]){
+  async function backgroundAction(action:"start"|"status"|"pause"|"resume"|"cancel", startUrls?:string[], startDomains?:string[], terms?:{keyword:string;country:string}){
     const urls=startUrls||input.split(/[\s,]+/).filter(Boolean);
-    const res=await fetch("/api/extract/background",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(action==="start"?{action,urls,approvedDomains:startDomains,authorized:backgroundAuthorized}:{action,jobId:backgroundJobId})});
+    const res=await fetch("/api/extract/background",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(action==="start"?{action,urls,approvedDomains:startDomains,keyword:terms?.keyword,country:terms?.country,authorized:backgroundAuthorized}:{action,jobId:backgroundJobId})});
     const data=await readApiResponse(res);
     if(!res.ok)throw new Error(data.error||"Background extraction request failed.");
     if(data.jobId){setBackgroundJobId(data.jobId);localStorage.setItem(BACKGROUND_JOB_KEY,data.jobId);}
@@ -99,18 +99,9 @@ export default function Home() {
     if(!domains.length)throw new Error("Enter at least one approved domain.");
     if(domains.length>50)throw new Error("You can approve up to 50 domains per job.");
     for(const domain of domains){if(!/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/i.test(domain))throw new Error("Invalid domain: "+domain);}
-    const found=new Map<string,string>();
-    for(const domain of domains){
-      const response=await fetch("/api/extract/search",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({keyword:"site:"+domain+" "+searchKeyword.trim(),country:allCountries?"":searchCountry.trim(),offset:0})});
-      const data=await readApiResponse(response);
-      if(!response.ok)throw new Error(data.error||("Search failed for "+domain));
-      for(const item of data.candidates||[]){try{const url=new URL(item.url);const host=url.hostname.toLowerCase().replace(/^www\./,"");if(host===domain||host.endsWith("."+domain)){url.hash="";found.set(url.toString(),url.toString());}}catch{/* Ignore invalid search results. */}}
-      if(found.size>=50)break;
-    }
-    const urls=[...found.keys()].slice(0,50);
-    if(!urls.length)throw new Error("No matching pages were found on the approved domains. Try another keyword or check the domains.");
-    await backgroundAction("start",urls,domains);
-    setNotice("Background keyword search queued: "+urls.length+" matching pages across "+domains.length+" approved domain(s). "+(allCountries?"All countries selected.":"Country: "+searchCountry)+".");
+    const country=allCountries?"":searchCountry.trim();
+    await backgroundAction("start",[],domains,{keyword:searchKeyword.trim(),country});
+    setNotice("Background keyword search queued for "+domains.length+" approved domain(s). "+(allCountries?"All Countries selected.":"Country: "+country)+". Cloudflare will discover matching pages and process them while you are away.");
   }
   useEffect(()=>{
     if(!backgroundJobId)return;
@@ -266,7 +257,7 @@ export default function Home() {
         {tool==="extract"&&<div className="smtpGrid searchFields"><div><label>Keyword / Business type</label><input value={searchKeyword} onChange={e=>setSearchKeyword(e.target.value)} placeholder="e.g. Real estate companies or example.com"/></div><div><label>Country</label><input value={searchCountry} disabled={allCountries} onChange={e=>setSearchCountry(e.target.value)} placeholder="e.g. Nigeria"/><label className="consent"><input type="checkbox" checked={allCountries} onChange={e=>setAllCountries(e.target.checked)}/> All Countries (no country filter)</label></div></div>}
         <label>{tool==="extract"?"Or paste website URLs (optional)":tool==="send"?"Recipient email addresses":"Email addresses or text"}</label>
         <textarea value={input} onChange={e=>setInput(e.target.value)} placeholder={tool==="extract"?"https://example.com\nhttps://another-site.com":"Paste email addresses, a list, or text containing email addresses…"} rows={tool==="send"?4:tool==="extract"?4:8}/>
-        {tool==="extract"&&<div className="hint">Background keyword search discovers matching pages only inside domains you approve below. Search discovery runs when you start the job; Cloudflare then processes the discovered pages while you are away.</div>}
+        {tool==="extract"&&<div className="hint">Cloudflare searches for your keyword on the approved domains, applies the selected country filter, and processes matching pages while you are away.</div>}
         {tool==="extract"&&<div className="smtpBox"><h3>Background keyword search</h3><p>Enter multiple approved domains, separated by commas or new lines. EMAIL SHOP searches for your keyword on those domains, then Cloudflare processes up to 50 matching pages in the background.</p><label>Approved domains</label><textarea value={approvedDomains} onChange={e=>setApprovedDomains(e.target.value)} rows={3} placeholder={"company1.com\ncompany2.com\ncompany3.com"}/><label><input type="checkbox" checked={backgroundAuthorized} onChange={e=>setBackgroundAuthorized(e.target.checked)}/> I own or have explicit permission to inspect every domain listed above.</label><div className="actions"><button className="secondary" type="button" disabled={busy||!backgroundAuthorized} onClick={async()=>{try{setBusy(true);await startKeywordBackground();}catch(e:any){setNotice(e.message);}finally{setBusy(false);}}}>Start background keyword search</button>{backgroundJobId&&<><button className="secondary" type="button" onClick={async()=>{try{await backgroundAction("pause");}catch(e:any){setNotice(e.message);}}}>Pause</button><button className="secondary" type="button" onClick={async()=>{try{await backgroundAction("resume");}catch(e:any){setNotice(e.message);}}}>Resume</button><button className="secondary" type="button" onClick={async()=>{try{await backgroundAction("cancel");}catch(e:any){setNotice(e.message);}}}>Cancel</button></>}</div>{backgroundJobId&&<p><b>Job:</b> {backgroundJobId}<br/><b>Status:</b> {backgroundStatus?.status||"Checking"} · {backgroundStatus?.nextIndex||0}/{backgroundStatus?.total||0} websites processed · {backgroundStatus?.rows?.length||0} unique emails</p>}</div>}
         <div className="fileRow"><label className="uploadLabel">＋ Upload TXT / CSV / Excel <input type="file" accept=".txt,.csv,.xls,.xlsx" onChange={e=>handleFile(e.target.files?.[0])}/></label><span>{fileName?`Loaded: ${fileName}`:"Maximum file size: 5 MB"}</span></div>
         {tool==="send"&&<><label>Subject</label><input value={subject} onChange={e=>setSubject(e.target.value)} placeholder="Your subject line"/><div className="smtpBox"><h3>Your SMTP settings</h3><p>These details are used only for this session and the current request. They are not saved in EMAIL SHOP.</p>
