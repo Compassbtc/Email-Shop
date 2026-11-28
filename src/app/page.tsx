@@ -111,13 +111,17 @@ export default function Home() {
     setBusy(true);setNotice("");setOutput("");setResultRows([]);
     try{
       if(tool==="sort"){
-        const found=extractEmails(input),domains=[...new Set(found.map(e=>e.split("@")[1]))].sort();
+        const all=extractEmails(input);
+        const personalProviderDomains=new Set(["gmail.com","googlemail.com","outlook.com","outlook.co.uk","hotmail.com","hotmail.co.uk","live.com","live.co.uk","msn.com"]);
+        const found=all.filter(e=>!personalProviderDomains.has(e.split("@")[1].toLowerCase()));
+        const removed=all.length-found.length;
+        const domains=[...new Set(found.map(e=>e.split("@")[1]))].sort();
         const rows=["EMAIL,DOMAIN",...found.sort().map(e=>`${e},${e.split("@")[1]}`)];
         setOutput(`${rows.join("\n")}
 
 UNIQUE DOMAINS (${domains.length})
 ${domains.join("\n")}`);
-        setNotice(`Sorted ${found.length} unique email address(es) across ${domains.length} domain(s).`);
+        setNotice(`Sorted ${found.length} email address(es) across ${domains.length} domains. Removed ${removed} Gmail/Outlook-family address(es).`);
       }else if(tool==="extract"){
         if(searchKeyword.trim()){
           setExtractProgress({done:0,total:0});
