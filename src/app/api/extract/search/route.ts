@@ -194,10 +194,14 @@ export async function POST(req: NextRequest) {
           }
         };
         add(page.html);
-        const contact = contactLinks(page.html, page.url)[0];
-        if (contact) {
-          try { const contactPage = await fetchPublicPage(contact); add(contactPage.html); }
-          catch (error: unknown) { errors.push(new URL(contact).hostname + ": " + (error instanceof Error ? error.message : "contact page unavailable")); }
+        const contacts = contactLinks(page.html, page.url);
+        for (const contact of contacts) {
+          try {
+            const contactPage = await fetchPublicPage(contact);
+            add(contactPage.html);
+          } catch (error: unknown) {
+            errors.push(new URL(contact).hostname + ": " + (error instanceof Error ? error.message : "contact page unavailable"));
+          }
         }
       } catch (error: unknown) {
         errors.push(item.url + ": " + (error instanceof Error ? error.message : "Could not fetch"));
