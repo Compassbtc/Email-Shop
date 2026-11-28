@@ -55,7 +55,7 @@ async function fetchPublicPage(rawUrl: string) {
 function searchableHtml(html: string) {
   // Large inline scripts, styles and SVG markup rarely contain useful contact addresses.
   // Remove them before email matching to keep CPU use low on Cloudflare Free.
-  return html.replace(/<(script|style|noscript|svg|template)\\b[^>]*>[\\s\\S]*?<\\/\\1\\s*>/gi, " ").replace(/<!--[\\s\\S]*?-->/g, " ");
+  return html.replace(/<(script|style|noscript|svg|template)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, " ").replace(/<!--[\s\S]*?-->/g, " ");
 }
 function contactLinks(html: string, base: URL) {
   const links = new Set<string>();
