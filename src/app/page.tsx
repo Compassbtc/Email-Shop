@@ -140,6 +140,7 @@ export default function Home() {
         setNotice(`Grouped ${found.length} email address(es) into ${domains.length} domain group(s). Removed ${removed} Gmail/Outlook-family address(es), including Hotmail.`);
       }else if(tool==="extract"){
         if(searchKeyword.trim()){
+          const country=allCountries?"":searchCountry.trim();
           setExtractProgress({done:0,total:0});
           const headers={"Content-Type":"application/json"};
           const candidateMap=new Map<string,{title:string;url:string}>();
@@ -147,7 +148,7 @@ export default function Home() {
           let discoveryError="";
           while(offset<1000&&candidateMap.size<1000){
             try{
-              const discover=await fetch("/api/extract/search",{method:"POST",headers,body:JSON.stringify({keyword:searchKeyword,country:searchCountry,offset,urls:offset===0?input.split(/[\\s,]+/).filter(Boolean).slice(0,10):[]})});
+              const discover=await fetch("/api/extract/search",{method:"POST",headers,body:JSON.stringify({keyword:searchKeyword,country,offset,urls:offset===0?input.split(/[\\s,]+/).filter(Boolean).slice(0,10):[]})});
               const plan=await readApiResponse(discover);
               if(!discover.ok)throw new Error(plan.error||"Website discovery failed.");
               for(const candidate of plan.candidates||[]){
@@ -166,7 +167,7 @@ export default function Home() {
           if(!candidates.length)throw new Error(discoveryError||"No websites were discovered.");
           if(discoveryError)setNotice(`Discovery returned ${candidates.length} websites before pausing: ${discoveryError}. Processing the websites already found.`);
           const existingRows=resultRows.length?resultRows:(savedExtractCollection?.rows||[]);
-          const job:SavedExtractJob={version:1,keyword:searchKeyword,country:searchCountry,candidates,nextIndex:0,rows:existingRows,errors:[],visited:0,updatedAt:Date.now()};
+          const job:SavedExtractJob={version:1,keyword:searchKeyword,country,candidates,nextIndex:0,rows:existingRows,errors:[],visited:0,updatedAt:Date.now()};
           setExtractProgress({done:0,total:candidates.length});
           setSavedExtractJob(job);
           try{localStorage.setItem(EXTRACT_JOB_KEY,JSON.stringify(job));}catch{throw new Error("Browser storage is full. Clear some device storage before starting a resumable 1,000-site run.");}
