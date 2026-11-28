@@ -182,7 +182,7 @@ export async function POST(req: NextRequest) {
   const blocked = await guard(req, 30);
   if (blocked) return blocked;
   if (!(await isToolEnabled("extractor"))) return NextResponse.json({ error: "Email Extractor is temporarily disabled." }, { status: 503 });
-  const renderUrl = process.env.EXTRACTOR_SERVICE_URL?.replace(/\\/$/, "");
+  const renderUrl = process.env.EXTRACTOR_SERVICE_URL?.replace(/\/$/, "");
   const renderToken = process.env.EXTRACTOR_SERVICE_TOKEN;
   if (Boolean(renderUrl) !== Boolean(renderToken)) {
     return NextResponse.json({ error: "Render extraction is only partially configured. Set both EXTRACTOR_SERVICE_URL and EXTRACTOR_SERVICE_TOKEN." }, { status: 503 });
