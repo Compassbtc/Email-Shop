@@ -2,7 +2,67 @@ import { NextRequest, NextResponse } from "next/server";
 import { guard } from "@/lib/api";
 import { recordEvent, isToolEnabled } from "@/lib/limits";
 
-const syntax = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const syntax = /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/;
+
+type DnsAnswer = { type?: number; data?: string };
+type DnsResponse = { Status?: number; Answer?: DnsAnswer[] };
+
+async function lookupMx(domain: string): Promise<"found" | "missing" | "not_checked"> {
+  const endpoints = [
+    "https://cloudflare-dns.com/dns-query",
+    "https://dns.google/resolve",
+  ];
+
+  for (const endpoint of endpoints) {
+    try {
+      const url = new URL(endpoint);
+      url.searchParams.set("name", domain);
+      url.searchParams.set("type", "MX");
+      const response = await fetch(url, {
+        headers: endpoint.includes("cloudflare-dns.com")
+          ? { accept: "application/dns-json" }
+          : { accept: "application/json" },
+        signal: AbortSignal.timeout(3500),
+      });
+      if (!response.ok) continue;
+
+      const data = await response.json() as DnsResponse;
+      if (data.Status === 3) return "missing";
+      if (data.Status !== 0) continue;
+
+      const records = (data.Answer || []).filter(
+        (answer) => answer.type === 15 && answer.data
+      );
+      return records.length ? "found" : "missing";
+    } catch {
+      // Try the secondary public DNS-over-HTTPS resolver.
+    }
+  }
+
+  return "not_checked";
+}
+
+async function mapWithConcurrency<T, R>(
+  items: T[],
+  concurrency: number,
+  mapper: (item: T) => Promise<R>
+): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let next = 0;
+
+  async function worker() {
+    while (true) {
+      const index = next++;
+      if (index >= items.length) return;
+      results[index] = await mapper(items[index]);
+    }
+  }
+
+  await Promise.all(
+    Array.from({ length: Math.min(concurrency, items.length) }, () => worker())
+  );
+  return results;
+}
 
 export async function POST(req: NextRequest) {
   if (!(await isToolEnabled("verifier"))) {
@@ -27,50 +87,36 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const results = [];
-    for (const raw of body.emails) {
+    const normalized = body.emails.map((raw) => {
       const email = String(raw).trim().toLowerCase();
       const format = syntax.test(email);
       const domain = email.split("@")[1] || "";
-      let mx = "not_checked";
+      return { email, format, domain };
+    });
+
+    // Look up each unique domain once instead of repeating the same DNS request
+    // for every mailbox at that domain.
+    const domains = Array.from(new Set(
+      normalized.filter((item) => item.format).map((item) => item.domain)
+    ));
+    const mxResults = await mapWithConcurrency(domains, 8, async (domain) => ({
+      domain,
+      mx: await lookupMx(domain),
+    }));
+    const mxByDomain = new Map(mxResults.map((item) => [item.domain, item.mx]));
+
+    const results = normalized.map(({ email, format, domain }) => {
+      const mx = format ? (mxByDomain.get(domain) || "not_checked") : "not_checked";
       let status = "invalid_format";
-
       if (format) {
-        try {
-          const dnsUrl = new URL("https://cloudflare-dns.com/dns-query");
-          dnsUrl.searchParams.set("name", domain);
-          dnsUrl.searchParams.set("type", "MX");
-          const dnsResponse = await fetch(dnsUrl, {
-            headers: { accept: "application/dns-json" },
-            signal: AbortSignal.timeout(5000),
-          });
-          if (!dnsResponse.ok) throw new Error("DNS lookup unavailable");
-
-          const dnsData = await dnsResponse.json() as {
-            Status?: number;
-            Answer?: { type?: number; data?: string }[];
-          };
-
-          if (dnsData.Status === 3) {
-            mx = "missing";
-            status = "no_mx_record";
-          } else if (dnsData.Status !== 0) {
-            status = "dns_lookup_failed";
-          } else {
-            const records = (dnsData.Answer || []).filter(
-              (answer) => answer.type === 15 && answer.data
-            );
-            mx = records.length ? "found" : "missing";
-            status = records.length ? "domain_accepts_mail" : "no_mx_record";
-          }
-        } catch {
-          mx = "not_checked";
-          status = "dns_lookup_failed";
-        }
+        status = mx === "found"
+          ? "domain_accepts_mail"
+          : mx === "missing"
+            ? "no_mx_record"
+            : "dns_lookup_failed";
       }
-
-      results.push({ email, format: format ? "valid" : "invalid", domain, mx, status });
-    }
+      return { email, format: format ? "valid" : "invalid", domain, mx, status };
+    });
 
     // Analytics must never turn a successful verification into a failed request.
     try {
