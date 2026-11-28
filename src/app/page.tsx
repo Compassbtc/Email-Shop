@@ -32,11 +32,21 @@ export default function Home() {
 
   function extractEmails(text:string){
     const cleaned=text.replace(/u003e(?=[A-Z0-9._%+-]+@)/gi,"").replace(/%20(?=[A-Z0-9._%+-]+@)/gi,"");
-    const placeholders=new Set(["example.com","example.org","example.net","company.com"]);
+    const placeholderDomains=new Set([
+      "example.com","example.org","example.net","company.com","yourcompany.com",
+      "domain.com","domain.org","domain.net","domain.tld","sample.com",
+      "email.com","organisation.com","yourdomain.com","test.com","invalid"
+    ]);
+    const placeholderLocalParts=new Set([
+      "example","name","your","you","test","testing","sample","abc","xxx",
+      "john.doe","jane.doe"
+    ]);
     return [...new Set(cleaned.match(emailPattern)||[])].map(e=>e.toLowerCase()).filter(email=>{
-      const domain=email.split("@")[1]||"";
-      if(placeholders.has(domain))return false;
+      const [local,domain=""]=email.split("@");
+      if(placeholderDomains.has(domain))return false;
+      if(placeholderLocalParts.has(local))return false;
       if(/\.(png|jpe?g|gif|webp|svg|ico|pdf|css|js)$/i.test(domain))return false;
+      if(domain.split(".").some(label=>!label||label.startsWith("-")||label.endsWith("-")))return false;
       return true;
     });
   }
