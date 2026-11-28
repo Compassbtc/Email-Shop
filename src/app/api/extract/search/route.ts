@@ -174,9 +174,22 @@ export async function POST(req: NextRequest) {
     const country = typeof body.country === "string" ? body.country.trim().slice(0, 80) : "";
     if (!keyword || keyword.length < 2) return NextResponse.json({ error: "Enter a keyword or domain with at least 2 characters." }, { status: 400 });
     const directDomain = /^(https?:\/\/)?([a-z0-9-]+\.)+[a-z]{2,}([\/\?#].*)?$/i.test(keyword);
-    const candidates = directDomain
+    const discovered = directDomain
       ? [{ title: keyword, url: /^https?:\/\//i.test(keyword) ? keyword : "https://" + keyword }]
       : await searchWeb([keyword, country, "business company contact email"].filter(Boolean).join(" "));
+    const suppliedUrls = Array.isArray(body.urls)
+      ? body.urls.slice(0, 10).filter((value: unknown): value is string => typeof value === "string" && value.trim().length > 0)
+      : [];
+    const supplied = suppliedUrls.map((url: string) => ({ title: url.slice(0, 180), url: url.trim() }));
+    const seenHosts = new Set<string>();
+    const candidates = [...supplied, ...discovered].filter((item) => {
+      try {
+        const host = new URL(item.url).hostname.toLowerCase().replace(/^www\./, "");
+        if (seenHosts.has(host)) return false;
+        seenHosts.add(host);
+        return true;
+      } catch { return false; }
+    }).slice(0, MAX_SITES);
     if (!candidates.length) {
       await recordEvent("extract_search", { keyword, country, sites: 0, found: 0 });
       return NextResponse.json({ emails: [], sitesVisited: 0, candidates: 0, errors: [], message: "No matching websites were returned by the free search source. Try another keyword or a domain." });
