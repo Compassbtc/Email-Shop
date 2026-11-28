@@ -125,8 +125,8 @@ export async function POST(req: NextRequest) {
   if (!Array.isArray(body.emails)) {
     return NextResponse.json({ error: "Provide an email array." }, { status: 400 });
   }
-  if (body.emails.length > 1000) {
-    return NextResponse.json({ error: "Maximum 1,000 addresses per request." }, { status: 400 });
+  if (body.emails.length > 10000) {
+    return NextResponse.json({ error: "Maximum 10,000 addresses per request." }, { status: 400 });
   }
 
   try {
