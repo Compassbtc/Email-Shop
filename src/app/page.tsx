@@ -144,8 +144,8 @@ ${domains.join("\n")}`);
         }}else if(tool==="verify"){
         const list=extractEmails(input);if(!list.length)throw new Error("Paste email addresses or upload a file.");
         const all:any[]=[];
-        for(let i=0;i<list.length;i+=100){
-          const res=await fetch("/api/verify",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({emails:list.slice(i,i+100)})});
+        for(let i=0;i<list.length;i+=1000){
+          const res=await fetch("/api/verify",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({emails:list.slice(i,i+1000)})});
           const data=await readApiResponse(res);if(!res.ok)throw new Error(data.error||"Verification failed.");all.push(...data.results);
         }
         setOutput(["EMAIL,FORMAT,DOMAIN,MX,STATUS",...all.map(r=>[r.email,r.format,r.domain,r.mx,r.status].join(","))].join("\n"));
