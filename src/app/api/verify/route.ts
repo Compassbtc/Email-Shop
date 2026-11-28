@@ -2,10 +2,45 @@ import { NextRequest, NextResponse } from "next/server";
 import { guard } from "@/lib/api";
 import { recordEvent, isToolEnabled } from "@/lib/limits";
 
-const syntax = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+// Keep syntax validation separate from DNS checks: DNS can never prove a mailbox exists.
+function isValidEmail(value: string): boolean {
+  if (!value || value.length > 254 || /[\s<>(),;:"\\]/.test(value)) return false;
+  const parts = value.split("@");
+  if (parts.length !== 2) return false;
+  const [local, domain] = parts;
+  if (!local || local.length > 64 || !domain || domain.length > 253) return false;
+  if (!/^[a-z0-9.!#$%&'*+/=?^_\x60{|}~-]+$/i.test(local)) return false;
+  if (local.startsWith(".") || local.endsWith(".") || local.includes("..")) return false;
+
+  const labels = domain.split(".");
+  if (labels.length < 2 || labels.some((label) =>
+    !label || label.length > 63 || !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/i.test(label)
+  )) return false;
+  const tld = labels[labels.length - 1];
+  return tld.length >= 2 && /^[a-z][a-z0-9-]*[a-z0-9]$|^[a-z]{2,}$/i.test(tld);
+}
 
 type DnsAnswer = { type?: number; data?: string };
 type DnsResponse = { Status?: number; Answer?: DnsAnswer[] };
+
+async function dnsQuery(endpoint: string, domain: string, type: "MX" | "A" | "AAAA"): Promise<DnsResponse | null> {
+  try {
+    const url = new URL(endpoint);
+    url.searchParams.set("name", domain);
+    url.searchParams.set("type", type);
+    const response = await fetch(url, {
+      headers: endpoint.includes("cloudflare-dns.com")
+        ? { accept: "application/dns-json" }
+        : { accept: "application/json" },
+      signal: AbortSignal.timeout(2500),
+      cache: "no-store",
+    });
+    if (!response.ok) return null;
+    return await response.json() as DnsResponse;
+  } catch {
+    return null;
+  }
+}
 
 async function lookupMx(domain: string): Promise<"found" | "missing" | "not_checked"> {
   const endpoints = [
@@ -14,29 +49,33 @@ async function lookupMx(domain: string): Promise<"found" | "missing" | "not_chec
   ];
 
   for (const endpoint of endpoints) {
-    try {
-      const url = new URL(endpoint);
-      url.searchParams.set("name", domain);
-      url.searchParams.set("type", "MX");
-      const response = await fetch(url, {
-        headers: endpoint.includes("cloudflare-dns.com")
-          ? { accept: "application/dns-json" }
-          : { accept: "application/json" },
-        signal: AbortSignal.timeout(3500),
-      });
-      if (!response.ok) continue;
+    const mxData = await dnsQuery(endpoint, domain, "MX");
+    if (!mxData) continue;
+    if (mxData.Status === 3) return "missing";
+    if (mxData.Status !== 0) continue;
 
-      const data = await response.json() as DnsResponse;
-      if (data.Status === 3) return "missing";
-      if (data.Status !== 0) continue;
+    const mxRecords = (mxData.Answer || []).filter(
+      (answer) => answer.type === 15 && answer.data
+    );
+    // RFC 7505 Null MX explicitly states that the domain does not accept email.
+    if (mxRecords.some((answer) => answer.data?.trim() === "0 .")) return "missing";
+    if (mxRecords.length) return "found";
 
-      const records = (data.Answer || []).filter(
-        (answer) => answer.type === 15 && answer.data
-      );
-      return records.length ? "found" : "missing";
-    } catch {
-      // Try the secondary public DNS-over-HTTPS resolver.
-    }
+    // RFC 5321 implicit MX: if there is no MX record, a domain with A/AAAA
+    // records may still receive mail at its own host name.
+    const [aData, aaaaData] = await Promise.all([
+      dnsQuery(endpoint, domain, "A"),
+      dnsQuery(endpoint, domain, "AAAA"),
+    ]);
+    if ([aData, aaaaData].some((data) =>
+      data?.Status === 0 && (data.Answer || []).some((answer) =>
+        answer.type === 1 || answer.type === 28
+      )
+    )) return "found";
+
+    if (aData?.Status === 3 && aaaaData?.Status === 3) return "missing";
+    if (aData?.Status === 0 && aaaaData?.Status === 0) return "missing";
+    // Inconclusive A/AAAA responses: try the secondary resolver.
   }
 
   return "not_checked";
@@ -89,17 +128,17 @@ export async function POST(req: NextRequest) {
   try {
     const normalized = body.emails.map((raw) => {
       const email = String(raw).trim().toLowerCase();
-      const format = syntax.test(email);
+      const format = isValidEmail(email);
       const domain = email.split("@")[1] || "";
       return { email, format, domain };
     });
 
-    // Look up each unique domain once instead of repeating the same DNS request
-    // for every mailbox at that domain.
+    // Query each distinct valid domain once. Higher concurrency reduces timeouts
+    // when a batch contains many different domains.
     const domains = Array.from(new Set(
       normalized.filter((item) => item.format).map((item) => item.domain)
     ));
-    const mxResults = await mapWithConcurrency(domains, 8, async (domain) => ({
+    const mxResults = await mapWithConcurrency(domains, 12, async (domain) => ({
       domain,
       mx: await lookupMx(domain),
     }));
@@ -118,11 +157,10 @@ export async function POST(req: NextRequest) {
       return { email, format: format ? "valid" : "invalid", domain, mx, status };
     });
 
-    // Analytics must never turn a successful verification into a failed request.
     try {
       await recordEvent("verify", { count: results.length });
     } catch {
-      // Ignore optional analytics storage failures.
+      // Optional analytics must not fail verification.
     }
 
     return NextResponse.json({ results });
