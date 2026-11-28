@@ -20,12 +20,20 @@ function validSubmittedUrl(value: unknown): value is string {
   } catch { return false; }
 }
 
+async function sendPageBatches(jobId: string, urls: string[], startIndex: number, queue: any) {
+  const messages = [];
+  for (let start = startIndex; start < urls.length; start += 5) {
+    messages.push({ body: { jobId, mode: "pages", urls: urls.slice(start, start + 5), startIndex: start, authorized: true } });
+  }
+  for (let offset = 0; offset < messages.length; offset += 100) {
+    await queue.sendBatch(messages.slice(offset, offset + 100));
+  }
+}
+
 async function enqueueRemaining(jobId: string, state: any, queue: any) {
   const queuedState = { ...state, status: "queued", updatedAt: Date.now() };
   await getRedis()!.set(KEY + jobId, queuedState, { ex: 60 * 60 * 24 * 7 });
-  for (let start = state.nextIndex || 0; start < state.urls.length; start += 5) {
-    await queue.send({ jobId, mode: "pages", urls: state.urls.slice(start, start + 5), startIndex: start, authorized: true });
-  }
+  await sendPageBatches(jobId, state.urls, state.nextIndex || 0, queue);
 }
 
 export async function POST(req: NextRequest) {
@@ -83,9 +91,7 @@ export async function POST(req: NextRequest) {
       const state = { id: jobId, status: "queued", keyword: typeof body.keyword === "string" ? body.keyword.slice(0, 100) : "Resumed saved extraction", country: typeof body.country === "string" ? body.country.slice(0, 80) : "", urls, approvedDomains, discoveryRemaining: 0, discoveredDomains: approvedDomains, total: urls.length, nextIndex: 0, visited: 0, rows: Array.isArray(body.rows) ? body.rows.slice(0, 10000) : [], errors: [], createdAt: Date.now(), updatedAt: Date.now(), authorized: true };
       await redis.set(KEY + jobId, state, { ex: 60 * 60 * 24 * 7 });
       try {
-        for (let start = 0; start < urls.length; start += 5) {
-          await queue.send({ jobId, mode: "pages", urls: urls.slice(start, start + 5), startIndex: start, authorized: true });
-        }
+        await sendPageBatches(jobId, urls, 0, queue);
       } catch (error) {
         await redis.set(KEY + jobId, { ...state, status: "paused", error: "Queue publishing failed. Resume this job to retry.", updatedAt: Date.now() }, { ex: 60 * 60 * 24 * 7 });
         throw error;
