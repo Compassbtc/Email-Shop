@@ -21,8 +21,12 @@ async function fetchPublicPage(rawUrl: string) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 7000);
   try {
-    const response = await fetch(url, { signal: controller.signal, redirect: "error", cache: "no-store",
+    const response = await fetch(url, { signal: controller.signal, redirect: "manual", cache: "no-store",
       headers: { "User-Agent": "Mozilla/5.0 (compatible; EMAIL-SHOP/1.0)", "Accept": "text/html,text/plain" } });
+    // Workers supports only "follow" and "manual". Reject redirects explicitly to prevent SSRF.
+    if (response.status >= 300 && response.status < 400) {
+      throw new Error("Website redirects are blocked for security. Enter the final destination URL instead.");
+    }
     if (!response.ok) throw new Error("Website returned " + response.status);
     const type = response.headers.get("content-type") || "";
     if (!type.includes("text/html") && !type.includes("text/plain")) throw new Error("Not an HTML or text page");
