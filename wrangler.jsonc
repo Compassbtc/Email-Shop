@@ -9,5 +9,13 @@
     "directory": ".open-next/assets",
     "binding": "ASSETS"
   },
+  "queues": {
+    "producers": [
+      {
+        "binding": "EXTRACTION_QUEUE",
+        "queue": "email-shop-extraction"
+      }
+    ]
+  },
   "observability": { "enabled": true }
 }
