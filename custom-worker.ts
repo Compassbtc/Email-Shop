@@ -11,7 +11,7 @@ interface Env {
   UPSTASH_REDIS_REST_URL: string;
   UPSTASH_REDIS_REST_TOKEN: string;
 }
-type ExtractedRow = { email: string; website: string; business: string };
+type ExtractedRow = { email: string; website: string; business: string; country?: string };
 const EMAIL_RE = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
 const EXCLUDED = new Set(["gmail.com","googlemail.com","outlook.com","outlook.co.uk","hotmail.com","hotmail.co.uk","live.com","live.co.uk","msn.com"]);
 const MAX_PAGE_BYTES = 450_000;
@@ -174,7 +174,7 @@ export default {
             const checkpoint = await redis.get<any>(stateKey);
             if (!checkpoint) break;
             const rows = new Map<string, ExtractedRow>((checkpoint.rows || []).map((row: ExtractedRow) => [row.email, row]));
-            for (const row of result.rows) if (!rows.has(row.email)) rows.set(row.email, row);
+            for (const row of result.rows) if (!rows.has(row.email)) rows.set(row.email, { ...row, country: checkpoint.country || "All Countries" });
             await redis.set(stateKey, { ...checkpoint, rows: [...rows.values()], nextIndex: index + 1, visited: (checkpoint.visited || 0) + 1, status: checkpoint.status === "paused" || checkpoint.status === "cancelled" || checkpoint.status === "failed" ? checkpoint.status : "queued", updatedAt: Date.now() }, { ex: 60 * 60 * 24 * 7 });
             if (checkpoint.status === "paused" || checkpoint.status === "cancelled" || checkpoint.status === "failed") break;
           } catch (error) {
