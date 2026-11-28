@@ -1,0 +1,12 @@
+{
+  "name": "email-shop-extractor-service",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node server.mjs"
+  },
+  "dependencies": {
+    "ipaddr.js": "^2.2.0"
+  }
+}
