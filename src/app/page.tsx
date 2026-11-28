@@ -147,6 +147,7 @@ export default function Home() {
           let offset=0;
           let discoveryError="";
           while(offset<10000&&candidateMap.size<10000){
+            if(offset>0)await new Promise(resolve=>setTimeout(resolve,2200));
             try{
               const discover=await fetch("/api/extract/search",{method:"POST",headers,body:JSON.stringify({keyword:searchKeyword,country,offset,urls:offset===0?input.split(/[\\s,]+/).filter(Boolean).slice(0,10):[]})});
               const plan=await readApiResponse(discover);
