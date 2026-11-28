@@ -11,6 +11,7 @@ type ExtractRow = {email:string;website:string;business:string;country:string};
 type SavedExtractJob = {version:1;keyword:string;country:string;candidates:{title:string;url:string}[];nextIndex:number;rows:ExtractRow[];errors:string[];visited:number;updatedAt:number};
 const EXTRACT_JOB_KEY = "email-shop-extract-job-v1";
 const EXTRACT_COLLECTION_KEY = "email-shop-extract-collection-v1";
+const BACKGROUND_JOB_KEY = "email-shop-background-job-v1";
 type SavedExtractCollection = {version:1;rows:ExtractRow[];updatedAt:number};
 const EXTRACT_BATCH_SIZE = 5;
 const emailPattern = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
@@ -37,7 +38,7 @@ export default function Home() {
   },[input]);
   const [enabled,setEnabled]=useState<Record<Tool,boolean>>({extract:true,verify:true,sort:true,send:true});
   useEffect(()=>{fetch("/api/tools/status",{cache:"no-store"}).then(r=>r.ok?r.json():null).then(d=>{if(d)setEnabled({extract:d.extractor,verify:d.verifier,sort:d.sorter,send:d.sender});}).catch(()=>{});},[]);
-  useEffect(()=>{try{const saved=localStorage.getItem(EXTRACT_COLLECTION_KEY);if(saved){const collection=JSON.parse(saved) as SavedExtractCollection;if(collection?.version===1&&Array.isArray(collection.rows)){setSavedExtractCollection(collection);setResultRows(collection.rows);setOutput(["EMAIL,BUSINESS,WEBSITE,COUNTRY",...collection.rows.map(r=>[r.email,r.business,r.website,r.country].join(","))].join("\\n"));}}const raw=localStorage.getItem(EXTRACT_JOB_KEY);if(raw){const job=JSON.parse(raw) as SavedExtractJob;if(job?.version===1&&Array.isArray(job.candidates)&&Number.isInteger(job.nextIndex)&&job.nextIndex>=0&&job.nextIndex<=job.candidates.length){setSavedExtractJob(job);setResultRows(job.rows||[]);setExtractProgress({done:job.nextIndex,total:job.candidates.length});}}}catch{localStorage.removeItem(EXTRACT_JOB_KEY);}},[]);
+  useEffect(()=>{try{const backgroundId=localStorage.getItem(BACKGROUND_JOB_KEY);if(backgroundId)setBackgroundJobId(backgroundId);const saved=localStorage.getItem(EXTRACT_COLLECTION_KEY);if(saved){const collection=JSON.parse(saved) as SavedExtractCollection;if(collection?.version===1&&Array.isArray(collection.rows)){setSavedExtractCollection(collection);setResultRows(collection.rows);setOutput(["EMAIL,BUSINESS,WEBSITE,COUNTRY",...collection.rows.map(r=>[r.email,r.business,r.website,r.country].join(","))].join("\\n"));}}const raw=localStorage.getItem(EXTRACT_JOB_KEY);if(raw){const job=JSON.parse(raw) as SavedExtractJob;if(job?.version===1&&Array.isArray(job.candidates)&&Number.isInteger(job.nextIndex)&&job.nextIndex>=0&&job.nextIndex<=job.candidates.length){setSavedExtractJob(job);setResultRows(job.rows||[]);setExtractProgress({done:job.nextIndex,total:job.candidates.length});}}}catch{localStorage.removeItem(EXTRACT_JOB_KEY);}},[]);
 
   function extractEmails(text:string){
     const cleaned=text.replace(/u003e(?=[A-Z0-9._%+-]+@)/gi,"").replace(/%20(?=[A-Z0-9._%+-]+@)/gi,"");
@@ -85,7 +86,7 @@ export default function Home() {
     const res=await fetch("/api/extract/background",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(action==="start"?{action,urls,authorized:backgroundAuthorized}:{action,jobId:backgroundJobId})});
     const data=await readApiResponse(res);
     if(!res.ok)throw new Error(data.error||"Background extraction request failed.");
-    if(data.jobId)setBackgroundJobId(data.jobId);
+    if(data.jobId){setBackgroundJobId(data.jobId);localStorage.setItem(BACKGROUND_JOB_KEY,data.jobId);}
     if(action==="status"){setBackgroundStatus(data);if(Array.isArray(data.rows)){setResultRows(data.rows);setOutput(["EMAIL,BUSINESS,WEBSITE",...data.rows.map((r:any)=>[r.email,r.business,r.website].map((v:string)=>'"'+String(v||"").replace(/"/g,'""')+'"').join(","))].join("\\n"));}}
     else setBackgroundStatus(data);
     return data;
@@ -94,7 +95,7 @@ export default function Home() {
     if(!backgroundJobId)return;
     let active=true;
     const poll=async()=>{try{const res=await fetch("/api/extract/background",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"status",jobId:backgroundJobId})});const data=await readApiResponse(res);if(active&&res.ok){setBackgroundStatus(data);if(Array.isArray(data.rows)){setResultRows(data.rows);setOutput(["EMAIL,BUSINESS,WEBSITE",...data.rows.map((r:any)=>[r.email,r.business,r.website].map((v:string)=>'"'+String(v||"").replace(/"/g,'""')+'"').join(","))].join("\\n"));}}}catch{/* The worker continues even if the status check is temporarily unavailable. */}};
-    poll();const timer=setInterval(poll,5000);return()=>{active=false;clearInterval(timer);};
+    let timer:ReturnType<typeof setInterval>;poll();timer=setInterval(poll,5000);return()=>{active=false;clearInterval(timer);};
   },[backgroundJobId]);
   async function processSavedExtraction(initialJob:SavedExtractJob){
     let job:SavedExtractJob={...initialJob};
@@ -259,7 +260,7 @@ export default function Home() {
         {tool==="extract"&&<div className="hint">Keyword discovery remains browser-run. Background jobs accept only exact URLs you submit and confirm you are authorized to inspect. Jobs are checkpointed in Redis and retried by Cloudflare Queues.</div>}
         {tool==="extract"&&savedExtractCollection&&<div className="notice"><b>Saved email collection</b><p>{savedExtractCollection.rows.length} unique email address(es) retained. The collection stays here until you press Clear. Downloading does not delete it.</p></div>}
         {tool==="extract"&&savedExtractJob&&<div className="notice"><b>Saved extraction available</b><p>{savedExtractJob.nextIndex} of {savedExtractJob.candidates.length} websites completed. Your previous results are stored on this device.</p><button className="secondary" type="button" disabled={busy} onClick={()=>processSavedExtraction(savedExtractJob)}>Resume extraction →</button> <button className="secondary" type="button" disabled={busy} onClick={()=>{localStorage.removeItem(EXTRACT_JOB_KEY);setSavedExtractJob(null);setNotice("Saved extraction cleared.");}}>Discard saved run</button></div>}
-        <div className="actions"><button className="primary" onClick={run} disabled={busy}>{busy?"Processing…":tool==="send"?"Send campaign":tool==="extract"?"Extract emails":tool==="verify"?"Verify emails":"Sort emails"} <span>→</span></button><button className="secondary" onClick={()=>{setInput("");setOutput("");setNotice("");setFileName("");if(tool==="extract"){if(backgroundJobId){void fetch("/api/extract/background",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"cancel",jobId:backgroundJobId})});setBackgroundJobId("");setBackgroundStatus(null);}localStorage.removeItem(EXTRACT_COLLECTION_KEY);localStorage.removeItem(EXTRACT_JOB_KEY);setSavedExtractCollection(null);setSavedExtractJob(null);setResultRows([]);setExtractProgress({done:0,total:0});}setSmtp({host:"",port:"587",username:"",password:"",fromEmail:"",fromName:""});setMessage("");setPlainText("");}}>Clear</button></div>
+        <div className="actions"><button className="primary" onClick={run} disabled={busy}>{busy?"Processing…":tool==="send"?"Send campaign":tool==="extract"?"Extract emails":tool==="verify"?"Verify emails":"Sort emails"} <span>→</span></button><button className="secondary" onClick={()=>{setInput("");setOutput("");setNotice("");setFileName("");if(tool==="extract"){if(backgroundJobId){void fetch("/api/extract/background",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"cancel",jobId:backgroundJobId})});setBackgroundJobId("");localStorage.removeItem(BACKGROUND_JOB_KEY);setBackgroundStatus(null);}localStorage.removeItem(EXTRACT_COLLECTION_KEY);localStorage.removeItem(EXTRACT_JOB_KEY);setSavedExtractCollection(null);setSavedExtractJob(null);setResultRows([]);setExtractProgress({done:0,total:0});}setSmtp({host:"",port:"587",username:"",password:"",fromEmail:"",fromName:""});setMessage("");setPlainText("");}}>Clear</button></div>
         {notice&&<div className="notice">{notice}{busy&&extractProgress.total>0&&<div style={{marginTop:10}}><progress value={extractProgress.done} max={extractProgress.total} style={{width:"100%"}}/><small>{extractProgress.done} / {extractProgress.total} websites processed</small></div>}</div>}
         {output&&<div className="results"><div className="resultTop"><b>Results</b><div className="downloadActions"><button className="secondary small" onClick={()=>download("csv")}>CSV ↓</button><button className="secondary small" onClick={()=>download("xlsx")}>Excel ↓</button><button className="secondary small" onClick={()=>download("txt")}>TXT ↓</button></div></div><pre>{output}</pre></div>}
       </section>
