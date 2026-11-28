@@ -146,7 +146,7 @@ export default function Home() {
           const candidateMap=new Map<string,{title:string;url:string}>();
           let offset=0;
           let discoveryError="";
-          while(offset<1000&&candidateMap.size<1000){
+          while(offset<10000&&candidateMap.size<10000){
             try{
               const discover=await fetch("/api/extract/search",{method:"POST",headers,body:JSON.stringify({keyword:searchKeyword,country,offset,urls:offset===0?input.split(/[\\s,]+/).filter(Boolean).slice(0,10):[]})});
               const plan=await readApiResponse(discover);
@@ -154,7 +154,7 @@ export default function Home() {
               for(const candidate of plan.candidates||[]){
                 try{const host=new URL(candidate.url).hostname.toLowerCase().replace(/^www\./,"");if(!candidateMap.has(host))candidateMap.set(host,candidate);}catch{/* Ignore malformed search candidates. */}
               }
-              setNotice(`Discovering websites: ${Math.min(offset+100,1000)} of up to 1,000 search positions. Found ${candidateMap.size} unique websites so far.`);
+              setNotice(`Discovering websites: ${Math.min(offset+100,10000)} of up to 10,000 search positions. Found ${candidateMap.size} unique websites so far.`);
               if(!plan.hasMore||plan.nextOffset===null||!plan.nextOffset)break;
               offset=plan.nextOffset;
             }catch(error:any){
@@ -163,7 +163,7 @@ export default function Home() {
               break;
             }
           }
-          const candidates=[...candidateMap.values()].slice(0,1000);
+          const candidates=[...candidateMap.values()].slice(0,10000);
           if(!candidates.length)throw new Error(discoveryError||"No websites were discovered.");
           if(discoveryError)setNotice(`Discovery returned ${candidates.length} websites before pausing: ${discoveryError}. Processing the websites already found.`);
           const existingRows=resultRows.length?resultRows:(savedExtractCollection?.rows||[]);
