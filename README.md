@@ -6,7 +6,7 @@ Public, no-registration email utilities built with Next.js.
 - Responsive public dashboard and four tools
 - TXT, CSV, XLS and XLSX file upload (5 MB client-side limit)
 - Email extraction from up to 10 manually supplied public URLs per request
-- Keyword + country email discovery using the free Purili web index, followed by public website and one detected contact-page check (up to 10 discovered sites per search)
+- Keyword + country email discovery using the structured FreeSerp web index, with DuckDuckGo HTML as a fallback, followed by public website and detected contact-page checks (up to 20 discovered sites per search)
 - Search extraction results include email, business/page title, website and selected country; export as CSV, XLSX or TXT
 - Email syntax and DNS MX checks in batches
 - Deduplication, domain grouping and CSV export
@@ -31,7 +31,7 @@ Configure all of these before public launch:
 Production API routes fail closed if Redis is not configured. Do not put secrets in `NEXT_PUBLIC_*` variables.
 
 ## Security notes
-- The extractor rejects local/private IP targets, nonstandard ports, credentials and redirects, and caps response size and time.
+- The extractor rejects local/private IP targets, nonstandard ports, credentials and redirects, and caps response size and time. Cloudflare Workers supports the DNS `resolve4`/`resolve6` APIs used for preflight checks; DNS checks are not a substitute for connection-time egress controls.
 - Deploy behind a platform with outbound network controls. DNS preflight checks alone cannot fully eliminate DNS-rebinding races; for a high-assurance production extractor, route fetches through an egress proxy that blocks private/reserved IP ranges at connection time.
 - Add a managed WAF/bot challenge, global abuse monitoring and alerting. Trust forwarded client IP headers only when set by your hosting proxy.
 - Admin key is sent as an HTTPS request header and held only in page memory; rotate it periodically. Use a separate protected admin hostname or identity-aware access gateway for a larger team.
@@ -42,7 +42,7 @@ Production API routes fail closed if Redis is not configured. Do not put secrets
 ## Current limits
 - File upload: 5 MB per file, processed in browser; file contents are not uploaded to the server except the resulting request data.
 - URL extractor: maximum 10 URLs per API request; does not crawl an entire website.
-- Keyword extractor: maximum 3 searches per minute per client, up to 10 indexed website results per search, and at most one detected contact page per result. Search coverage depends on the external free index and is not exhaustive; only publicly accessible HTML/text pages are checked.
+- Keyword extractor: maximum 3 searches per minute per client, up to 20 indexed website results per search, and up to two detected same-site contact/about pages per result. Search uses the FreeSerp structured web index first and DuckDuckGo HTML as a fallback. Coverage depends on external search providers and is not exhaustive; only publicly accessible HTML/text pages are checked.
 - Verifier: maximum 100 addresses per API request.
 - Sender: no fixed recipient-count quota in EMAIL SHOP; SMTP provider quotas and the platform API abuse throttle apply. Only lawful, opted-in messages.
 - Admin analytics: latest 500 event records and aggregate counters in Upstash Redis. The admin panel is not a full user-management system because public visitors do not have accounts.
@@ -72,7 +72,7 @@ This project includes Cloudflare OpenNext configuration. From the project folder
 
 - The app uses the OpenNext adapter to run the existing Next.js app on Workers.
 - SMTP uses Nodemailer with the Workers Node.js compatibility runtime. SMTP providers must permit connections from Cloudflare Workers; use port 465 (implicit TLS) or 587 (STARTTLS). Port 25 is not available for outbound SMTP.
-- DNS security checks use `resolve4`/`resolve6`, because `dns.lookup()` is not implemented in the Workers runtime.
+- DNS security checks use `resolve4`/`resolve6` via Cloudflare Workers' Node.js DNS-over-HTTPS compatibility. The unsupported `dns.lookup()` API is not used.
 - SMTP credentials are submitted to the server for the active request only and are not saved as browser storage or persistent server settings. Do not deploy until the security and runtime tests have passed.
 - Cloudflare deployment is not completed by preparing this source archive. You must connect your Cloudflare account and deploy it.
 
@@ -81,8 +81,10 @@ For Git-based deployment, push this folder to a private GitHub repository, then 
 
 ## Keyword and country email search
 
-- The Email Extractor can search by a business keyword and country without an API key or paid search subscription. It uses the public Purili web index (`https://puri.li/api/search`) to discover candidate pages, then fetches up to 10 public pages and one same-site contact/about page per result when available.
-- Results are deduplicated and include the email, page/business title, website and selected country. The interface exports CSV, Excel (XLSX) and TXT.
-- The external index is not exhaustive and may have limited country/business coverage. A result is only included when an email address is publicly visible in the fetched HTML/text; JavaScript-rendered, image-only, protected, blocked or non-indexed pages may be missed. No email address is guaranteed to be valid or deliverable.
-- Search queries and candidate URLs are sent to Purili; discovered public websites receive normal page requests from the app. Respect website terms, robots policies, privacy rules and applicable anti-spam/data-protection laws. Use extracted addresses only for lawful, appropriate purposes.
-- The feature uses no EMAIL SHOP paid search API key. The public search service is independently operated and may change availability or impose fair-use controls.
+- The Email Extractor accepts a business keyword or a direct domain, with an optional country.
+- Keyword discovery calls the FreeSerp structured web-search endpoint first (no API key or signup is currently required by that provider). If it returns no usable results, EMAIL SHOP tries DuckDuckGo's public HTML/Lite search as a fallback.
+- EMAIL SHOP deduplicates candidate domains, checks up to 20 public website results, scans the page for visible email addresses, and checks up to two detected same-site contact/about pages per result when available.
+- Results include the email, page/business title, website and selected country. The interface exports CSV, Excel (XLSX) and TXT.
+- Search-provider coverage is not exhaustive and availability, fair-use controls, response formats and terms can change. A result is included only when an email address is publicly visible in fetched HTML/text; JavaScript-rendered, image-only, protected, blocked or non-indexed pages may be missed. No address is guaranteed to be valid or deliverable.
+- Search queries are sent to the search provider, and candidate URLs receive page requests from EMAIL SHOP. Respect website terms, robots policies, privacy rules and applicable anti-spam/data-protection laws. Use extracted addresses only for lawful, appropriate purposes.
+- The feature does not require an EMAIL SHOP paid search API key. Third-party free search availability is not guaranteed; the extractor reports provider failures instead of treating an unreadable search response as zero email addresses.
