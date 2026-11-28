@@ -10,7 +10,7 @@ const excludedMailboxDomains = new Set([
   "hotmail.com", "hotmail.co.uk", "live.com", "live.co.uk", "msn.com",
 ]);
 const contactPath = /contact|about|team|staff|impressum|reach-us/i;
-const MAX_SITES = 1000;
+const MAX_SITES = 10000;
 const BATCH_SIZE = 5;
 type SearchResult = { title: string; url: string };
 
@@ -220,7 +220,7 @@ export async function POST(req: NextRequest) {
     }
     const keyword = typeof body.keyword === "string" ? body.keyword.trim().slice(0, 100) : "";
     const country = typeof body.country === "string" ? body.country.trim().slice(0, 80) : "";
-    const offset = Number.isInteger(body.offset) ? Math.max(0, Math.min(900, body.offset)) : 0;
+    const offset = Number.isInteger(body.offset) ? Math.max(0, Math.min(9900, body.offset)) : 0;
     if (!keyword || keyword.length < 2) return NextResponse.json({ error: "Enter a keyword or domain with at least 2 characters." }, { status: 400 });
     const directDomain = /^(https?:\/\/)?([a-z0-9-]+\.)+[a-z]{2,}([\/\?#].*)?$/i.test(keyword);
     const suppliedUrls = offset === 0 && Array.isArray(body.urls)
