@@ -3,6 +3,10 @@ import { useEffect, useMemo, useState } from "react";
 import * as XLSX from "xlsx";
 
 type Tool = "extract" | "verify" | "sort" | "send";
+const excludedMailboxDomains = new Set([
+  "gmail.com", "googlemail.com", "outlook.com", "outlook.co.uk",
+  "hotmail.com", "hotmail.co.uk", "live.com", "live.co.uk", "msn.com",
+]);
 type ExtractRow = {email:string;website:string;business:string;country:string};
 type SavedExtractJob = {version:1;keyword:string;country:string;candidates:{title:string;url:string}[];nextIndex:number;rows:ExtractRow[];errors:string[];visited:number;updatedAt:number};
 const EXTRACT_JOB_KEY = "email-shop-extract-job-v1";
@@ -44,6 +48,7 @@ export default function Home() {
     return [...new Set(cleaned.match(emailPattern)||[])].map(e=>e.toLowerCase()).filter(email=>{
       const [local,domain=""]=email.split("@");
       if(placeholderDomains.has(domain))return false;
+      if(excludedMailboxDomains.has(domain))return false;
       if(placeholderLocalParts.has(local))return false;
       if(/\.(png|jpe?g|gif|webp|svg|ico|pdf|css|js)$/i.test(domain))return false;
       if(domain.split(".").some(label=>!label||label.startsWith("-")||label.endsWith("-")))return false;
@@ -85,7 +90,7 @@ export default function Home() {
         const res=await fetch("/api/extract/search",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({phase:"process",urls:batch.map(x=>x.url),country:job.country})});
         const data=await readApiResponse(res);
         if(!res.ok)throw new Error(data.error||"A website batch failed.");
-        for(const row of data.emails||[])if(!collected.has(row.email))collected.set(row.email,row);
+        for(const row of data.emails||[])if(!excludedMailboxDomains.has(String(row.email).split("@")[1]?.toLowerCase()||"")&&!collected.has(row.email))collected.set(row.email,row);
         errors.push(...(data.errors||[]));visited+=data.sitesVisited||0;
         job={...job,nextIndex:Math.min(i+batch.length,job.candidates.length),rows:[...collected.values()],errors,visited,updatedAt:Date.now()};
         localStorage.setItem(EXTRACT_JOB_KEY,JSON.stringify(job));
@@ -143,7 +148,7 @@ ${domains.join("\n")}`);
             const data=await readApiResponse(res);if(!res.ok)throw new Error(data.error||"Extraction failed.");
             all.push(...data.emails);errors.push(...(data.errors||[]));
           }
-          const unique=[...new Set(all)];setOutput(unique.join("\n"));
+          const unique=[...new Set(all)].filter(email=>!excludedMailboxDomains.has(email.split("@")[1]?.toLowerCase()||""));setOutput(unique.join("\n"));
           setNotice(`Found ${unique.length} unique email address(es). ${errors.length?`${errors.length} URL(s) could not be processed.`:""}`);
         }}else if(tool==="verify"){
         const list=extractEmails(input);if(!list.length)throw new Error("Paste email addresses or upload a file.");
