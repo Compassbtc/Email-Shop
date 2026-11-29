@@ -131,15 +131,22 @@ export default function Home() {
     const errors=[...job.errors];
     let visited=job.visited;
     setBusy(true);
+    const saveJob=(value:SavedExtractJob)=>{
+      try{localStorage.setItem(EXTRACT_JOB_KEY,JSON.stringify(value));}catch{/* Extraction continues even if device storage is full. */}
+    };
+    const saveCollection=(value:SavedExtractCollection)=>{
+      try{localStorage.setItem(EXTRACT_COLLECTION_KEY,JSON.stringify(value));}catch{/* Keep current-page results if device storage is full. */}
+      setSavedExtractCollection(value);
+    };
     try{
-      localStorage.setItem(EXTRACT_JOB_KEY,JSON.stringify(job));
-      for(let i=job.nextIndex;i<job.candidates.length;i+=EXTRACT_BATCH_SIZE){
-        // Each request processes five websites concurrently. Keep within the API rate limit.
-        await new Promise(resolve=>setTimeout(resolve,2200));
+      saveJob(job);
+      let i=job.nextIndex;
+      while(i<job.candidates.length){
+        await new Promise(resolve=>setTimeout(resolve,1200));
         const batch=job.candidates.slice(i,i+EXTRACT_BATCH_SIZE);
         let data:any=null;
         let batchFailure="";
-        for(let attempt=0;attempt<2;attempt++){
+        for(let attempt=0;attempt<3;attempt++){
           try{
             const res=await fetch("/api/extract/search",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({phase:"process",urls:batch.map(x=>x.url),country:job.country}),signal:AbortSignal.timeout(65000)});
             data=await readApiResponse(res);
@@ -148,37 +155,38 @@ export default function Home() {
             break;
           }catch(error:any){
             batchFailure=error?.message||"The website batch timed out.";
-            if(attempt===0)await new Promise(resolve=>setTimeout(resolve,1500));
+            if(attempt<2)await new Promise(resolve=>setTimeout(resolve,2000*(attempt+1)));
           }
         }
         if(batchFailure){
-          errors.push(`Websites ${i+1}-${Math.min(i+batch.length,job.candidates.length)} skipped after retry: ${batchFailure}`);
+          errors.push(`Websites ${i+1}-${Math.min(i+batch.length,job.candidates.length)} skipped after 3 attempts: ${batchFailure}`);
         }else{
-          for(const row of data.emails||[])if(!excludedMailboxDomains.has(String(row.email).split("@")[1]?.toLowerCase()||"")&&!collected.has(row.email))collected.set(row.email,row);
-          errors.push(...(data.errors||[]));visited+=data.sitesVisited||0;
+          for(const row of data?.emails||[])if(!excludedMailboxDomains.has(String(row.email).split("@")[1]?.toLowerCase()||"")&&!collected.has(row.email))collected.set(row.email,row);
+          errors.push(...(data?.errors||[]));visited+=data?.sitesVisited||0;
         }
-        job={...job,nextIndex:Math.min(i+batch.length,job.candidates.length),rows:[...collected.values()],errors,visited,updatedAt:Date.now()};
-        localStorage.setItem(EXTRACT_JOB_KEY,JSON.stringify(job));
+        i=Math.min(i+batch.length,job.candidates.length);
+        job={...job,nextIndex:i,rows:[...collected.values()],errors,visited,updatedAt:Date.now()};
+        saveJob(job);
         const collection:SavedExtractCollection={version:1,rows:job.rows,updatedAt:Date.now()};
-        localStorage.setItem(EXTRACT_COLLECTION_KEY,JSON.stringify(collection));
-        setSavedExtractCollection(collection);
+        saveCollection(collection);
         setSavedExtractJob(job);
         setResultRows(job.rows);
-        setExtractProgress({done:job.nextIndex,total:job.candidates.length});
-        setNotice(`Checking websites: ${job.nextIndex} of ${job.candidates.length}. Found ${collected.size} unique email(s) so far. Progress is saved on this device.${batchFailure?" A slow batch was skipped after one retry.":""}`);
+        setExtractProgress({done:i,total:job.candidates.length});
+        setNotice(`Checking websites: ${i} of ${job.candidates.length}. Found ${collected.size} unique email(s) so far. Progress is saved on this device.${batchFailure?" A batch was skipped after 3 attempts; continuing with the next batch.":""}`);
       }
       const rows=[...collected.values()];
       setResultRows(rows);
       setOutput(["EMAIL,BUSINESS,WEBSITE,COUNTRY",...rows.map((r)=>[r.email,r.business,r.website,r.country].map((v)=>'"'+String(v||"").replace(/"/g,'""')+'"').join(","))].join("\n"));
-      localStorage.removeItem(EXTRACT_JOB_KEY);
+      try{localStorage.removeItem(EXTRACT_JOB_KEY);}catch{/* Ignore unavailable device storage. */}
       const collection:SavedExtractCollection={version:1,rows,updatedAt:Date.now()};
-      try{localStorage.setItem(EXTRACT_COLLECTION_KEY,JSON.stringify(collection));setSavedExtractCollection(collection);}catch{/* Keep current-page results if device storage is full. */}
+      saveCollection(collection);
       setSavedExtractJob(null);
       setNotice(`This keyword search is complete: ${visited} accessible websites checked. Your collection now has ${rows.length} unique email(s). Enter another keyword to continue, or download your collection. ${errors.length?`${errors.length} page(s) could not be checked.`:""}`);
     }catch(e:any){
       job={...job,rows:[...collected.values()],errors,visited,updatedAt:Date.now()};
-      try{localStorage.setItem(EXTRACT_JOB_KEY,JSON.stringify(job));setSavedExtractJob(job);}catch{/* Keep current-page state if browser storage is full. */}
-      setNotice((e.message||"The extraction paused.")+" Your progress is saved on this device.");
+      saveJob(job);
+      setSavedExtractJob(job);
+      setNotice((e?.message||"The extraction paused.")+" Your progress is saved on this device. You can resume from the saved progress.");
     }finally{setBusy(false);}
   }
   async function run(){
