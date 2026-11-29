@@ -1,5 +1,5 @@
  "use client";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import * as XLSX from "xlsx";
 
 type Tool = "extract" | "verify" | "sort" | "send";
@@ -27,6 +27,7 @@ export default function Home() {
   const [resultRows,setResultRows]=useState<{email:string;website:string;business:string;country:string}[]>([]);
   const [sortRows,setSortRows]=useState<{email:string;domain:string}[]>([]);
   const [savedExtractJob,setSavedExtractJob]=useState<SavedExtractJob|null>(null);
+  const discardSavedRunRef=useRef(false);
   const [savedExtractCollection,setSavedExtractCollection]=useState<SavedExtractCollection|null>(null);
   const [smtp,setSmtp]=useState({host:"",port:"587",username:"",password:"",fromEmail:"",fromName:""});
   const [htmlMode,setHtmlMode]=useState(true),[preview,setPreview]=useState(false);
@@ -136,6 +137,7 @@ export default function Home() {
     let timer:ReturnType<typeof setInterval>;poll();timer=setInterval(poll,5000);return()=>{active=false;clearInterval(timer);};
   },[backgroundJobId,savedExtractCollection]);
   async function processSavedExtraction(initialJob:SavedExtractJob){
+    discardSavedRunRef.current=false;
     let job:SavedExtractJob={...initialJob};
     const collected=new Map<string,ExtractRow>(job.rows.map(row=>[row.email,row]));
     const errors=[...job.errors];
@@ -151,8 +153,9 @@ export default function Home() {
     try{
       saveJob(job);
       let i=job.nextIndex;
-      while(i<job.candidates.length){
+      while(i<job.candidates.length&&!discardSavedRunRef.current){
         await new Promise(resolve=>setTimeout(resolve,1200));
+        if(discardSavedRunRef.current)break;
         const batch=job.candidates.slice(i,i+EXTRACT_BATCH_SIZE);
         let data:any=null;
         let batchFailure="";
@@ -168,6 +171,7 @@ export default function Home() {
             if(attempt<2)await new Promise(resolve=>setTimeout(resolve,2000*(attempt+1)));
           }
         }
+        if(discardSavedRunRef.current)break;
         if(batchFailure){
           errors.push(`Websites ${i+1}-${Math.min(i+batch.length,job.candidates.length)} skipped after 3 attempts: ${batchFailure}`);
         }else{
@@ -184,6 +188,7 @@ export default function Home() {
         setExtractProgress({done:i,total:job.candidates.length});
         setNotice(`Checking websites: ${i} of ${job.candidates.length}. Found ${collected.size} unique email(s) so far. Progress is saved on this device.${batchFailure?" A batch was skipped after 3 attempts; continuing with the next batch.":""}`);
       }
+      if(discardSavedRunRef.current)return;
       const rows=[...collected.values()];
       setResultRows(rows);
       setOutput(["EMAIL,BUSINESS,WEBSITE,COUNTRY",...rows.map((r)=>[r.email,r.business,r.website,r.country].map((v)=>'"'+String(v||"").replace(/"/g,'""')+'"').join(","))].join("\n"));
@@ -193,6 +198,7 @@ export default function Home() {
       setSavedExtractJob(null);
       setNotice(`This keyword search is complete: ${visited} accessible websites checked. Your collection now has ${rows.length} unique email(s). Enter another keyword to continue, or download your collection. ${errors.length?`${errors.length} page(s) could not be checked.`:""}`);
     }catch(e:any){
+      if(discardSavedRunRef.current)return;
       job={...job,rows:[...collected.values()],errors,visited,updatedAt:Date.now()};
       saveJob(job);
       setSavedExtractJob(job);
@@ -331,7 +337,7 @@ export default function Home() {
         {tool!=="extract"&&tool!=="send"&&<div className="hint">Detected {emails.length} unique email address(es).</div>}
         
         {tool==="extract"&&savedExtractCollection&&<div className="notice"><b>Saved email collection</b><p>{savedExtractCollection.rows.length} unique email address(es) retained. The collection stays here until you press Clear. Downloading does not delete it.</p></div>}
-        {tool==="extract"&&savedExtractJob&&<div className="notice savedRunNotice"><b>Saved extraction available</b><div className="savedCount"><strong>{savedExtractJob.nextIndex.toLocaleString()} / {savedExtractJob.candidates.length.toLocaleString()}</strong><span>websites completed</span></div><progress className="savedProgress" value={savedExtractJob.nextIndex} max={Math.max(savedExtractJob.candidates.length,1)}/><p>Your previous results are stored on this device.</p><button className="secondary" type="button" disabled={busy} onClick={()=>processSavedExtraction(savedExtractJob)}>Resume extraction →</button> <button className="secondary" type="button" disabled={busy} onClick={()=>{localStorage.removeItem(EXTRACT_JOB_KEY);setSavedExtractJob(null);setNotice("Saved extraction cleared.");}}>Discard saved run</button></div>}
+        {tool==="extract"&&savedExtractJob&&<div className="notice savedRunNotice"><b>Saved extraction available</b><div className="savedCount"><strong>{savedExtractJob.nextIndex.toLocaleString()} / {savedExtractJob.candidates.length.toLocaleString()}</strong><span>websites completed</span></div><progress className="savedProgress" value={savedExtractJob.nextIndex} max={Math.max(savedExtractJob.candidates.length,1)}/><p>Your previous results are stored on this device.</p><button className="secondary" type="button" disabled={busy} onClick={()=>processSavedExtraction(savedExtractJob)}>Resume extraction →</button> <button className="secondary" type="button" onClick={()=>{discardSavedRunRef.current=true;try{localStorage.removeItem(EXTRACT_JOB_KEY);}catch{}setSavedExtractJob(null);setNotice("Saved run discarded. Its unfinished websites will not be processed.");}}>Discard saved run</button></div>}
         <div className="actions"><button className="primary" onClick={run} disabled={busy}>{busy?"Processing…":tool==="send"?"Send campaign":tool==="extract"?"Extract emails":tool==="verify"?"Verify emails":"Sort emails"} <span>→</span></button><button className="secondary" onClick={()=>{setInput("");setOutput("");setNotice("");setFileName("");if(tool==="extract"){if(backgroundJobId){void fetch("/api/extract/background",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"cancel",jobId:backgroundJobId})});setBackgroundJobId("");localStorage.removeItem(BACKGROUND_JOB_KEY);setBackgroundStatus(null);}localStorage.removeItem(EXTRACT_COLLECTION_KEY);localStorage.removeItem(EXTRACT_JOB_KEY);setSavedExtractCollection(null);setSavedExtractJob(null);setResultRows([]);setExtractProgress({done:0,total:0});}setSmtp({host:"",port:"587",username:"",password:"",fromEmail:"",fromName:""});setMessage("");setPlainText("");}}>Clear</button></div>
         {notice&&<div className="notice">{notice}</div>}
         {output&&<div className="results"><div className="resultTop"><b>Results</b><div className="downloadActions"><button className="secondary small" onClick={()=>download("csv")}>CSV ↓</button><button className="secondary small" onClick={()=>download("xlsx")}>Excel ↓</button><button className="secondary small" onClick={()=>download("txt")}>TXT ↓</button></div></div>{tool==="sort"&&sortRows.length?<div className="sortedGroups">{[...new Set(sortRows.map(row=>row.domain))].map(domain=>{const group=sortRows.filter(row=>row.domain===domain);return <section className="sortedGroup" key={domain}><div className="resultTop"><b>{domain}</b><div className="downloadActions"><span>{group.length} email(s)</span><button className="secondary small" onClick={()=>downloadSortedGroup(domain)}>Download list ↓</button></div></div><pre>{group.map(row=>row.email).join("\\n")}</pre></section>;})}</div>:<pre>{output}</pre>}</div>}
