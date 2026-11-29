@@ -96,10 +96,10 @@ export default function Home() {
   async function resumeSavedExtractionInBackground(){
     if(!savedExtractJob)throw new Error("There is no saved extraction to resume.");
     if(!backgroundAuthorized)throw new Error("Confirm that you own or have explicit permission to inspect every approved domain.");
-    const domains=[...new Set(approvedDomains.split(/[\\s,;]+/).map(value=>value.trim().toLowerCase().replace(/^https?:\\/\\//,"").replace(/^www\\./,"").replace(/\\/$/,"")).filter(Boolean))];
+    const domains=[...new Set(approvedDomains.split(/[\s,;]+/).map(value=>value.trim().toLowerCase().replace(/^https?:\/\//,"").replace(/^www\./,"").replace(/\/$/,"")).filter(Boolean))];
     if(!domains.length)throw new Error("Enter the domains you own or are authorized to inspect.");
     if(domains.length>50)throw new Error("You can approve up to 50 domains per job.");
-    for(const domain of domains){if(!/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,}$/i.test(domain))throw new Error("Invalid domain: "+domain);}
+    for(const domain of domains){if(!/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/i.test(domain))throw new Error("Invalid domain: "+domain);}
     const remaining=savedExtractJob.candidates.slice(savedExtractJob.nextIndex).map(candidate=>candidate.url);
     if(!remaining.length)throw new Error("This saved extraction has no remaining websites.");
     const res=await fetch("/api/extract/background",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"start-pages",urls:remaining,approvedDomains:domains,authorized:true,keyword:savedExtractJob.keyword,country:savedExtractJob.country,rows:savedExtractJob.rows})});
