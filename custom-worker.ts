@@ -130,6 +130,15 @@ export default {
                 const data:any = await response.json();
                 if (data.Status === 3 || (data.Status === 0 && (data.Answer||[]).some((a:any)=>a.type===15 && String(a.data||"").trim()==="0 ."))) { missing=true; break; }
                 if (data.Status === 0 && (data.Answer||[]).some((a:any)=>a.type===15 && a.data)) { found=true; break; }
+                if (data.Status === 0 && !(data.Answer||[]).some((a:any)=>a.type===15)) {
+                  const [aRes,aaaaRes]=await Promise.all(["A","AAAA"].map(async(type)=>{
+                    const fallback=new URL(endpoint);fallback.searchParams.set("name",domain);fallback.searchParams.set("type",type);
+                    const answer=await fetch(fallback,{headers:endpoint.includes("cloudflare-dns.com")?{accept:"application/dns-json"}:{accept:"application/json"},signal:AbortSignal.timeout(5000)});
+                    return answer.ok?await answer.json() as any:null;
+                  }));
+                  if ([aRes,aaaaRes].some((answer:any)=>answer?.Status===0&&(answer.Answer||[]).some((record:any)=>record.type===1||record.type===28))) { found=true; break; }
+                  if (aRes?.Status===3 && aaaaRes?.Status===3) { missing=true; break; }
+                }
               }
               mx.set(domain,found?"found":missing?"missing":"not_checked");
             } catch { mx.set(domain,"not_checked"); }
@@ -143,13 +152,22 @@ export default {
             else if (excluded.has(domain) || mx.get(domain)==="found") valid.push(email);
             else unconfirmed.push(email);
           }
-          const latest=await redis.get<any>(key);
-          if (latest && latest.status!=="paused" && latest.status!=="cancelled") {
-            const results=[...(latest.results||[]),...valid.map(email=>({email,status:"domain_accepts_mail",format:"valid"})),...invalid.map(email=>({email,status:"no_mx_record",format:"invalid"})),...unconfirmed.map(email=>({email,status:"dns_lookup_failed",format:"valid"}))];
-            const completedBatches=[...new Set([...(latest.completedBatches||[]),job.start])];
-            const allDone=completedBatches.length>=Math.ceil(latest.total/100);
-            await redis.set(key,{...latest,results,validCount:results.filter((r:any)=>r.status==="domain_accepts_mail").length,invalidCount:results.filter((r:any)=>r.format==="invalid").length,unconfirmedCount:results.filter((r:any)=>r.status==="dns_lookup_failed").length,checked:results.length,completedBatches,status:allDone?"completed":"queued",updatedAt:Date.now()},{ex:604800});
+          const stateLock="email-shop:verify:state-lock:"+job.jobId;
+          let stateAcquired=false;
+          for(let attempt=0;attempt<20&&!stateAcquired;attempt++){
+            stateAcquired=!!(await redis.set(stateLock,"1",{nx:true,ex:30}));
+            if(!stateAcquired) await new Promise(resolve=>setTimeout(resolve,100));
           }
+          if(!stateAcquired) throw new Error("Could not safely save verification progress. This batch will retry.");
+          try {
+            const latest=await redis.get<any>(key);
+            if (latest && latest.status!=="paused" && latest.status!=="cancelled") {
+              const results=[...(latest.results||[]),...valid.map(email=>({email,status:"domain_accepts_mail",format:"valid"})),...invalid.map(email=>({email,status:"no_mx_record",format:"invalid"})),...unconfirmed.map(email=>({email,status:"dns_lookup_failed",format:"valid"}))];
+              const completedBatches=[...new Set([...(latest.completedBatches||[]),job.start])];
+              const allDone=completedBatches.length>=Math.ceil(latest.total/100);
+              await redis.set(key,{...latest,results,validCount:results.filter((r:any)=>r.status==="domain_accepts_mail").length,invalidCount:results.filter((r:any)=>r.format==="invalid").length,unconfirmedCount:results.filter((r:any)=>r.status==="dns_lookup_failed").length,checked:results.length,completedBatches,status:allDone?"completed":"queued",updatedAt:Date.now()},{ex:604800});
+            }
+          } finally { await redis.del(stateLock); }
           message.ack();
         } catch(error) {
           console.error("EMAIL SHOP background verification batch failed",error);
