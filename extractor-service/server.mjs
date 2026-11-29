@@ -8,7 +8,8 @@ const MAX_SITES = 10000;
 const BATCH_SIZE = 5;
 const EMAIL_RE = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
 const EXCLUDED = new Set(["gmail.com","googlemail.com","outlook.com","outlook.co.uk","hotmail.com","hotmail.co.uk","live.com","live.co.uk","msn.com"]);
-const CONTACT_PATH = /contact|about|team|staff|impressum|reach-us/i;
+const CONTACT_PATH = /contact|about|team|staff|impressum|reach[-_ ]?us|support|directory|leadership|people/i;
+const MAX_CONTACT_PAGES = 10;
 
 function json(res, status, data) {
   const body = JSON.stringify(data);
@@ -44,7 +45,7 @@ async function safeUrl(raw) {
 }
 async function fetchPage(raw) {
   const url=await safeUrl(raw);
-  const controller=new AbortController(); const timer=setTimeout(()=>controller.abort(),7000);
+  const controller=new AbortController(); const timer=setTimeout(()=>controller.abort(),12000);
   try {
     const response=await fetch(url,{signal:controller.signal,redirect:"manual",headers:{"user-agent":"Mozilla/5.0 (compatible; EMAIL-SHOP/1.0)","accept":"text/html,text/plain"}});
     if(response.status>=300 && response.status<400) throw new Error("Website redirects are blocked. Use its final URL.");
@@ -53,7 +54,7 @@ async function fetchPage(raw) {
     if(!type.includes("text/html")&&!type.includes("text/plain")) throw new Error("Not an HTML or text page");
     if(!response.body) throw new Error("Empty response");
     const reader=response.body.getReader(), chunks=[]; let total=0;
-    while(true){const part=await reader.read();if(part.done)break;total+=part.value.byteLength;if(total>180000){await reader.cancel();throw new Error("Page exceeds the 180 KB processing limit");}chunks.push(part.value);}
+    while(true){const part=await reader.read();if(part.done)break;total+=part.value.byteLength;if(total>500000){await reader.cancel();throw new Error("Page exceeds the 500 KB processing limit");}chunks.push(part.value);}
     const bytes=new Uint8Array(total);let offset=0;for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.length;}
     return {url,html:new TextDecoder().decode(bytes)};
   } finally {clearTimeout(timer);}
@@ -61,7 +62,7 @@ async function fetchPage(raw) {
 function searchable(html){return html.replace(/<(script|style|noscript|svg|template)\b[^>]*>[\s\S]*?<\/\1\s*>/gi," ").replace(/<!--[\s\S]*?-->/g," ");}
 function contactLinks(html,base){
   const links=new Set(), re=/<a\b[^>]*href\s*=\s*["']([^"'#]+)["'][^>]*>([\s\S]*?)<\/a>/gi;let m;
-  while((m=re.exec(html))&&links.size<1){const href=decode(m[1]);const label=(m[2].replace(/<[^>]*>/g," ")+" "+href).replace(/\s+/g," ");if(!CONTACT_PATH.test(label))continue;try{const target=new URL(href,base);if(target.origin===base.origin&&["http:","https:"].includes(target.protocol)){target.hash="";links.add(target.toString());}}catch{}}
+  while((m=re.exec(html))&&links.size<MAX_CONTACT_PAGES){const href=decode(m[1]);const label=(m[2].replace(/<[^>]*>/g," ")+" "+href).replace(/\s+/g," ");if(!CONTACT_PATH.test(label))continue;try{const target=new URL(href,base);if(target.origin===base.origin&&["http:","https:"].includes(target.protocol)){target.hash="";links.add(target.toString());}}catch{}}
   return [...links];
 }
 async function searchFreeSerp(query,offset){
@@ -87,8 +88,10 @@ async function handle(body){
     const urls=Array.isArray(body.urls)?body.urls.slice(0,BATCH_SIZE).filter(x=>typeof x==="string"):[];
     const found=new Map(),errors=[];let sitesVisited=0;
     await Promise.all(urls.map(async raw=>{try{const page=await fetchPage(raw);sitesVisited++;const add=items=>{for(const email of items)if(!found.has(email))found.set(email,{email,website:page.url.origin,business:page.url.hostname,country:typeof body.country==="string"?body.country.slice(0,80):""});};
+      // Always inspect relevant same-origin contact pages, even when the homepage has emails.
+      // This increases coverage while keeping discovery bounded to a small set of useful pages.
       const main=emailsIn(searchable(page.html));add(main);
-      if(!main.length)for(const link of contactLinks(page.html,page.url)){try{const second=await fetchPage(link);add(emailsIn(searchable(second.html)));}catch(e){errors.push(link+": "+e.message);}}
+      for(const link of contactLinks(page.html,page.url)){try{const second=await fetchPage(link);add(emailsIn(searchable(second.html)));}catch(e){errors.push(link+": "+(e?.message||"Could not fetch"));}}
     }catch(e){errors.push(raw+": "+(e?.message||"Could not fetch"));}}));
     return {emails:[...found.values()],sitesVisited,errors:errors.slice(0,10)};
   }
