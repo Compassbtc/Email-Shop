@@ -91,7 +91,7 @@ async function handle(body){
       // Always inspect relevant same-origin contact pages, even when the homepage has emails.
       // This increases coverage while keeping discovery bounded to a small set of useful pages.
       const main=emailsIn(searchable(page.html));add(main);
-      for(const link of contactLinks(page.html,page.url)){try{const second=await fetchPage(link);add(emailsIn(searchable(second.html)));}catch(e){errors.push(link+": "+(e?.message||"Could not fetch"));}}
+      await Promise.all(contactLinks(page.html,page.url).map(async link=>{try{const second=await fetchPage(link);add(emailsIn(searchable(second.html)));}catch(e){errors.push(link+": "+(e?.message||"Could not fetch"));}}));
     }catch(e){errors.push(raw+": "+(e?.message||"Could not fetch"));}}));
     return {emails:[...found.values()],sitesVisited,errors:errors.slice(0,10)};
   }
