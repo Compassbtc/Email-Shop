@@ -230,6 +230,7 @@ export default {
         const state = await redis.get<any>(stateKey);
         if (!state || state.status === "cancelled" || state.status === "paused" || state.status === "failed") { message.ack(); continue; }
         if ((state.completedBatches || []).some((item: any) => item.start === batchStart)) { message.ack(); continue; }
+        if (batchStart + job.urls.length > (state.total || 0)) { message.retry({ delaySeconds: 15 }); continue; }
         const result = await inspectUrls(job.urls, env, state.country || "");
         const stateLock = "email-shop:extract:state-lock:" + job.jobId;
         let stateAcquired = false;
