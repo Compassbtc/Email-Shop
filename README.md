@@ -8,7 +8,7 @@ Public, no-registration email utilities built with Next.js.
 - Email extraction from up to 10 manually supplied public URLs per search
 - Keyword + country email discovery using the structured FreeSerp web index, with DuckDuckGo HTML as a fallback, followed by public website and detected contact-page checks (up to 100 discovered website targets per search, processed in batches of 5)
 - Search extraction results include email, business/page title, website and selected country; export as CSV, XLSX or TXT
-- Email syntax and DNS MX checks in batches
+- Background email syntax and DNS MX verification through Cloudflare Queues, with persistent Redis checkpoints, live progress, pause/resume/cancel and automatic queue retries
 - Deduplication, domain grouping and CSV export
 - User-supplied SMTP sending (ports 465/587), HTML and plain-text composition, preview, connection test, and per-recipient delivery results (provider-controlled sending quota)
 - Admin console at `/admin` with activity snapshots and tool on/off controls
@@ -30,6 +30,23 @@ Configure all of these before public launch:
 
 Production API routes fail closed if Redis is not configured. Do not put secrets in `NEXT_PUBLIC_*` variables.
 
+## Background verification queue setup
+
+The verifier now uses a separate Cloudflare Queue and the existing Upstash Redis instance. Before deploying the Worker, create the queues once (using the Wrangler account linked to this project):
+
+```bash
+npx wrangler queues create email-shop-verification
+npx wrangler queues create email-shop-verification-dlq
+```
+
+Then deploy the Worker so the producer/consumer bindings in `wrangler.jsonc` are applied:
+
+```bash
+npm run deploy
+```
+
+Keep `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` configured as Worker secrets/vars. Verification jobs and checkpoints are retained for seven days. Cloudflare Queue retries transient batch failures; failed jobs can be resumed from the saved checkpoint. The website can be closed while queued work continues.
+
 ## Security notes
 - The extractor rejects local/private IP targets, nonstandard ports, credentials and redirects, and caps response size and time. Cloudflare Workers supports the DNS `resolve4`/`resolve6` APIs used for preflight checks; DNS checks are not a substitute for connection-time egress controls.
 - Deploy behind a platform with outbound network controls. DNS preflight checks alone cannot fully eliminate DNS-rebinding races; for a high-assurance production extractor, route fetches through an egress proxy that blocks private/reserved IP ranges at connection time.
@@ -43,7 +60,7 @@ Production API routes fail closed if Redis is not configured. Do not put secrets
 - File upload: 5 MB per file, processed in browser; file contents are not uploaded to the server except the resulting request data.
 - URL extractor: maximum 10 URLs per API request; does not crawl an entire website.
 - Keyword extractor: maximum 3 searches per minute per client, up to 100 discovered website targets per search, processed in batches of 5 (including manually supplied URLs), and up to one detected same-site contact/about page per result. Search uses the FreeSerp structured web index first and DuckDuckGo HTML as a fallback. Coverage depends on external search providers and is not exhaustive; only publicly accessible HTML/text pages are checked.
-- Verifier: maximum 100 addresses per API request.
+- Verifier: up to 100,000 unique addresses per background job, processed in 100-address queue batches. DNS and syntax checks are indicative only and cannot confirm individual mailbox existence.
 - Sender: no fixed recipient-count quota in EMAIL SHOP; SMTP provider quotas and the platform API abuse throttle apply. Only lawful, opted-in messages.
 - Admin analytics: latest 500 event records and aggregate counters in Upstash Redis. The admin panel is not a full user-management system because public visitors do not have accounts.
 
