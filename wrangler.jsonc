@@ -10,6 +10,31 @@
   "vars": {
     "EXTRACTOR_SERVICE_URL": "https://email-shop.onrender.com"
   },
+  "queues": {
+    "producers": [
+      {
+        "binding": "EXTRACTION_QUEUE",
+        "queue": "email-shop-extraction"
+      }
+    ],
+    "consumers": [
+      {
+        "queue": "email-shop-extraction",
+        "max_batch_size": 1,
+        "max_batch_timeout": 1,
+        "max_retries": 5,
+        "max_concurrency": 1,
+        "dead_letter_queue": "email-shop-extraction-dlq"
+      },
+      {
+        "queue": "email-shop-extraction-dlq",
+        "max_batch_size": 1,
+        "max_batch_timeout": 1,
+        "max_retries": 3,
+        "max_concurrency": 1
+      }
+    ]
+  },
   "assets": {
     "directory": ".open-next/assets",
     "binding": "ASSETS"
