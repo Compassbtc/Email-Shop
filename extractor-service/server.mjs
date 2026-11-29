@@ -33,7 +33,7 @@ function decode(value) {
   return value.replace(/&amp;/gi,"&").replace(/&quot;/gi,'"').replace(/&#39;|&apos;/gi,"'").replace(/&lt;/gi,"<").replace(/&gt;/gi,">");
 }
 function emailsIn(value) {
-  const decoded=decode(value).replace(/&commat;|&#64;|&#x40;/gi,"@").replace(/&period;|&#46;|&#x2e;/gi,".");
+  const decoded=decode(value).replace(/&commat;|&#64;|&#x40;/gi,"@").replace(/&period;|&#46;|&#x2e;/gi,".").replace(/\\s*(?:\\[\\s*at\\s*\\]|\\(\\s*at\\s*\\)|\\s+at\\s+)\\s*/gi,"@").replace(/\\s*(?:\\[\\s*dot\\s*\\]|\\(\\s*dot\\s*\\)|\\s+dot\\s+)\\s*/gi,".");
   return [...new Set((decoded.match(EMAIL_RE)||[]).map(x=>x.toLowerCase()))].filter(email=>{
     const domain=email.split("@")[1]||"";
     return !EXCLUDED.has(domain) && !["example.com","example.org","example.net","company.com"].includes(domain) && !/\.(png|jpe?g|gif|webp|svg|ico|pdf|css|js)$/i.test(domain);
@@ -60,11 +60,11 @@ async function fetchPage(raw) {
   const url=await safeUrl(raw);
   const controller=new AbortController(); const timer=setTimeout(()=>controller.abort(),12000);
   try {
-    const response=await fetch(url,{signal:controller.signal,redirect:"manual",headers:{"user-agent":"Mozilla/5.0 (compatible; EMAIL-SHOP/1.0)","accept":"text/html,text/plain"}});
+    const response=await fetch(url,{signal:controller.signal,redirect:"manual",headers:{"user-agent":"Mozilla/5.0 (compatible; EMAIL-SHOP/1.0)","accept":"text/html,text/plain,application/pdf,application/xml,text/xml"}});
     if(response.status>=300 && response.status<400) throw new Error("Website redirects are blocked. Use its final URL.");
     if(!response.ok) throw new Error("Website returned "+response.status);
     const type=response.headers.get("content-type")||"";
-    if(!type.includes("text/html")&&!type.includes("text/plain")&&!type.includes("application/pdf")) throw new Error("Not an HTML, text, or PDF document");
+    if(!type.includes("text/html")&&!type.includes("text/plain")&&!type.includes("application/pdf")&&!type.includes("xml")) throw new Error("Not an HTML, text, or PDF document");
     if(!response.body) throw new Error("Empty response");
     const reader=response.body.getReader(), chunks=[]; let total=0;
     while(true){const part=await reader.read();if(part.done)break;total+=part.value.byteLength;if(total>(type.includes("application/pdf")?2000000:500000)){await reader.cancel();throw new Error("Document exceeds the processing size limit");}chunks.push(part.value);}
