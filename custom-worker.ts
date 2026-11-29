@@ -142,6 +142,9 @@ export default {
       if (!job || job.authorized !== true || typeof job.jobId !== "string") { message.ack(); continue; }
       const stateKey = "email-shop:extract:job:" + job.jobId;
       if (job.mode === "discover") {
+        const discoveryLock = "email-shop:extract:discovery-lock:" + job.jobId;
+        const discoveryAcquired = await redis.set(discoveryLock, "1", { nx: true, ex: 90 });
+        if (!discoveryAcquired) { message.retry({ delaySeconds: 15 }); continue; }
         try {
           const state = await redis.get<any>(stateKey);
           if (!state || state.status === "cancelled" || state.status === "paused" || state.status === "failed") { message.ack(); continue; }
@@ -188,42 +191,67 @@ export default {
         } catch (error) {
           console.error("EMAIL SHOP background keyword discovery failed", error);
           message.retry({ delaySeconds: 30 });
+        } finally {
+          await redis.del(discoveryLock);
         }
         continue;
       }
       if (job.mode !== "pages" || !Array.isArray(job.urls) || job.urls.length < 1 || job.urls.length > 5 || !Number.isInteger(job.startIndex)) { message.ack(); continue; }
       const batchStart = job.startIndex as number;
+      const batchLock = "email-shop:extract:batch-lock:" + job.jobId + ":" + batchStart;
+      const batchAcquired = await redis.set(batchLock, "1", { nx: true, ex: 180 });
+      if (!batchAcquired) { message.retry({ delaySeconds: 20 }); continue; }
       try {
         const state = await redis.get<any>(stateKey);
         if (!state || state.status === "cancelled" || state.status === "paused" || state.status === "failed") { message.ack(); continue; }
-        if (batchStart > (state.nextIndex || 0)) { message.retry({ delaySeconds: 15 }); continue; }
-        const currentIndex = state.nextIndex || 0;
-        if (batchStart < currentIndex) { message.ack(); continue; }
+        if ((state.completedBatches || []).some((item: any) => item.start === batchStart)) { message.ack(); continue; }
         const result = await inspectUrls(job.urls, env, state.country || "");
-        const checkpoint = await redis.get<any>(stateKey);
-        if (checkpoint) {
-          const rows = new Map<string, ExtractedRow>((checkpoint.rows || []).map((row: ExtractedRow) => [row.email, row]));
-          for (const row of result.rows) if (!rows.has(row.email)) rows.set(row.email, { ...row, country: checkpoint.country || "All Countries" });
-          const errors = [...(checkpoint.errors || []), ...result.errors.map((entry) => ({ url: job.urls?.[0] || "", message: entry }))].slice(-1000);
-          await redis.set(stateKey, {
-            ...checkpoint,
-            rows: [...rows.values()],
-            errors,
-            nextIndex: batchStart + job.urls.length,
-            visited: (checkpoint.visited || 0) + result.sitesVisited,
-            status: checkpoint.status === "paused" || checkpoint.status === "cancelled" || checkpoint.status === "failed" ? checkpoint.status : "queued",
-            updatedAt: Date.now(),
-          }, { ex: 60 * 60 * 24 * 7 });
+        const stateLock = "email-shop:extract:state-lock:" + job.jobId;
+        let stateAcquired = false;
+        for (let attempt = 0; attempt < 20 && !stateAcquired; attempt++) {
+          stateAcquired = !!(await redis.set(stateLock, "1", { nx: true, ex: 30 }));
+          if (!stateAcquired) await new Promise((resolve) => setTimeout(resolve, 100));
         }
-        const finalState = await redis.get<any>(stateKey);
-        if (finalState && finalState.status !== "paused" && finalState.status !== "cancelled" && finalState.status !== "failed") {
-          const completed = Math.min(finalState.nextIndex || 0, finalState.total || 0);
-          await redis.set(stateKey, { ...finalState, status: completed >= finalState.total && (finalState.discoveryRemaining || 0) === 0 ? "completed" : "queued", updatedAt: Date.now() }, { ex: 60 * 60 * 24 * 7 });
+        if (!stateAcquired) throw new Error("Could not safely save this extraction batch. It will retry automatically.");
+        try {
+          const checkpoint = await redis.get<any>(stateKey);
+          if (checkpoint && checkpoint.status !== "paused" && checkpoint.status !== "cancelled" && checkpoint.status !== "failed") {
+            const rows = new Map<string, ExtractedRow>((checkpoint.rows || []).map((row: ExtractedRow) => [row.email, row]));
+            for (const row of result.rows) if (!rows.has(row.email)) rows.set(row.email, { ...row, country: checkpoint.country || "All Countries" });
+            const errors = [...(checkpoint.errors || []), ...result.errors.map((entry) => ({ url: job.urls?.[0] || "", message: entry }))].slice(-1000);
+            const completedBatches = [...(checkpoint.completedBatches || []), { start: batchStart, length: job.urls.length }]
+              .filter((item: any, index: number, all: any[]) => all.findIndex((other) => other.start === item.start) === index);
+            const completedStarts = new Set(completedBatches.map((item: any) => item.start));
+            let nextIndex = checkpoint.nextIndex || 0;
+            while (completedStarts.has(nextIndex)) {
+              const done = completedBatches.find((item: any) => item.start === nextIndex);
+              nextIndex += done?.length || 5;
+            }
+            const updated = {
+              ...checkpoint,
+              rows: [...rows.values()],
+              errors,
+              completedBatches,
+              nextIndex,
+              visited: (checkpoint.visited || 0) + result.sitesVisited,
+              status: "queued",
+              updatedAt: Date.now(),
+            };
+            await redis.set(stateKey, updated, { ex: 60 * 60 * 24 * 7 });
+            const completed = Math.min(updated.nextIndex || 0, updated.total || 0);
+            if (completed >= updated.total && (updated.discoveryRemaining || 0) === 0) {
+              await redis.set(stateKey, { ...updated, status: "completed", updatedAt: Date.now() }, { ex: 60 * 60 * 24 * 7 });
+            }
+          }
+        } finally {
+          await redis.del(stateLock);
         }
         message.ack();
       } catch (error) {
         console.error("EMAIL SHOP extraction queue failure", error);
         message.retry({ delaySeconds: 30 });
+      } finally {
+        await redis.del(batchLock);
       }
     }
   },
