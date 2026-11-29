@@ -104,6 +104,7 @@ async function inspectUrls(rawUrls: string[], env: Env, country = "") {
 export default {
   fetch: openNextHandler.fetch,
   async queue(batch: QueueBatch, env: Env) {
+    if (!env.UPSTASH_REDIS_REST_URL || !env.UPSTASH_REDIS_REST_TOKEN) throw new Error("Background storage is not configured.");
     const redis = new Redis({ url: env.UPSTASH_REDIS_REST_URL, token: env.UPSTASH_REDIS_REST_TOKEN });
     if (batch.queue === "email-shop-verification") {
       for (const message of batch.messages) {
@@ -168,8 +169,6 @@ export default {
       return;
     }
 
-    if (!env.UPSTASH_REDIS_REST_URL || !env.UPSTASH_REDIS_REST_TOKEN) throw new Error("Background extraction storage is not configured.");
-    const redis = new Redis({ url: env.UPSTASH_REDIS_REST_URL, token: env.UPSTASH_REDIS_REST_TOKEN });
     if (batch.queue === "email-shop-extraction-dlq") {
       for (const message of batch.messages) {
         const failed = message.body;
