@@ -204,7 +204,7 @@ export default {
                 total: combined.length,
                 discoveredDomains: [...new Set([...(current.discoveredDomains || []), domain])],
                 discoveryRemaining: Math.max(0, (current.discoveryRemaining || 1) - 1),
-                status: Math.max(0, (current.discoveryRemaining || 1) - 1) === 0 && combined.length === 0 ? "completed" : "queued",
+                status: Math.max(0, (current.discoveryRemaining || 1) - 1) === 0 && (current.nextIndex || 0) >= combined.length ? "completed" : "queued",
                 updatedAt: Date.now(),
               };
               await redis.set(stateKey, updated, { ex: 60 * 60 * 24 * 7 });
