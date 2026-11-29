@@ -54,21 +54,34 @@ async function robotsPermit(url: URL): Promise<boolean> {
   });
 }
 
-async function inspectUrl(rawUrl: string, env: Env, country = "") {
-  const url = await assertPublicHttpUrl(rawUrl);
-  if (!(await robotsPermit(url))) throw new Error("Blocked by the website's robots.txt policy.");
+async function inspectUrls(rawUrls: string[], env: Env, country = "") {
+  const checks = await Promise.all(rawUrls.map(async (rawUrl) => {
+    try {
+      const url = await assertPublicHttpUrl(rawUrl);
+      if (!(await robotsPermit(url))) return { url: null, error: rawUrl + ": Blocked by the website's robots.txt policy." };
+      return { url: url.toString(), error: "" };
+    } catch (error) {
+      return { url: null, error: rawUrl + ": " + (error instanceof Error ? error.message : "Website could not be checked.") };
+    }
+  }));
+  const permitted = checks.flatMap((item) => item.url ? [item.url] : []);
+  const errors = checks.flatMap((item) => item.error ? [item.error] : []);
+  if (!permitted.length) return { rows: [] as ExtractedRow[], errors, sitesVisited: 0 };
   if (!env.EXTRACTOR_SERVICE_URL || !env.EXTRACTOR_SERVICE_TOKEN) throw new Error("Render extraction service is not configured on the Cloudflare Worker.");
   const endpoint = env.EXTRACTOR_SERVICE_URL.replace(/\/$/, "") + "/api/extract/search";
   const response = await fetch(endpoint, {
     method: "POST",
     headers: { "content-type": "application/json", "authorization": "Bearer " + env.EXTRACTOR_SERVICE_TOKEN },
-    body: JSON.stringify({ phase: "process", urls: [url.toString()], country }),
-    signal: AbortSignal.timeout(60000),
+    body: JSON.stringify({ phase: "process", urls: permitted, country }),
+    signal: AbortSignal.timeout(90000),
   });
-  const data = await response.json().catch(() => ({})) as { emails?: ExtractedRow[]; errors?: string[]; error?: string };
+  const data = await response.json().catch(() => ({})) as { emails?: ExtractedRow[]; errors?: string[]; sitesVisited?: number; error?: string };
   if (!response.ok) throw new Error(data.error || "Render extraction failed with HTTP " + response.status);
-  if (data.errors?.length && !data.emails?.length) throw new Error(data.errors[0]);
-  return { rows: Array.isArray(data.emails) ? data.emails : [], url: url.toString() };
+  return {
+    rows: Array.isArray(data.emails) ? data.emails : [],
+    errors: [...errors, ...(Array.isArray(data.errors) ? data.errors : [])],
+    sitesVisited: Number(data.sitesVisited || 0),
+  };
 }
 
 export default {
@@ -169,31 +182,23 @@ export default {
         const state = await redis.get<any>(stateKey);
         if (!state || state.status === "cancelled" || state.status === "paused" || state.status === "failed") { message.ack(); continue; }
         if (batchStart > (state.nextIndex || 0)) { message.retry({ delaySeconds: 15 }); continue; }
-        for (let i = 0; i < job.urls.length; i++) {
-          const index = batchStart + i;
-          const latest = await redis.get<any>(stateKey);
-          if (!latest || latest.status === "cancelled" || latest.status === "paused" || latest.status === "failed") break;
-          if (index < (latest.nextIndex || 0)) continue;
-          try {
-            const result = await inspectUrl(job.urls[i], env, state.country || "");
-            const checkpoint = await redis.get<any>(stateKey);
-            if (!checkpoint) break;
-            const rows = new Map<string, ExtractedRow>((checkpoint.rows || []).map((row: ExtractedRow) => [row.email, row]));
-            for (const row of result.rows) if (!rows.has(row.email)) rows.set(row.email, { ...row, country: checkpoint.country || "All Countries" });
-            await redis.set(stateKey, { ...checkpoint, rows: [...rows.values()], nextIndex: index + 1, visited: (checkpoint.visited || 0) + 1, status: checkpoint.status === "paused" || checkpoint.status === "cancelled" || checkpoint.status === "failed" ? checkpoint.status : "queued", updatedAt: Date.now() }, { ex: 60 * 60 * 24 * 7 });
-            if (checkpoint.status === "paused" || checkpoint.status === "cancelled" || checkpoint.status === "failed") break;
-          } catch (error) {
-            const checkpoint = await redis.get<any>(stateKey);
-            if (!checkpoint) break;
-            const messageText = error instanceof Error ? error.message : "Page could not be inspected.";
-            const transient = error instanceof TypeError ||
-              (error instanceof Error && error.name === "AbortError") ||
-              /HTTP (429|500|502|503|504)\\b|timed? ?out|network|fetch failed|temporarily unavailable/i.test(messageText);
-            if (transient) throw error;
-            const errors = [...(checkpoint.errors || []), { url: job.urls[i], message: messageText }];
-            await redis.set(stateKey, { ...checkpoint, errors, nextIndex: index + 1, visited: (checkpoint.visited || 0) + 1, status: checkpoint.status === "paused" || checkpoint.status === "cancelled" ? checkpoint.status : "queued", updatedAt: Date.now() }, { ex: 60 * 60 * 24 * 7 });
-            if (checkpoint.status === "paused" || checkpoint.status === "cancelled") break;
-          }
+        const currentIndex = state.nextIndex || 0;
+        if (batchStart < currentIndex) { message.ack(); continue; }
+        const result = await inspectUrls(job.urls, env, state.country || "");
+        const checkpoint = await redis.get<any>(stateKey);
+        if (checkpoint) {
+          const rows = new Map<string, ExtractedRow>((checkpoint.rows || []).map((row: ExtractedRow) => [row.email, row]));
+          for (const row of result.rows) if (!rows.has(row.email)) rows.set(row.email, { ...row, country: checkpoint.country || "All Countries" });
+          const errors = [...(checkpoint.errors || []), ...result.errors.map((entry) => ({ url: job.urls[0], message: entry }))].slice(-1000);
+          await redis.set(stateKey, {
+            ...checkpoint,
+            rows: [...rows.values()],
+            errors,
+            nextIndex: batchStart + job.urls.length,
+            visited: (checkpoint.visited || 0) + result.sitesVisited,
+            status: checkpoint.status === "paused" || checkpoint.status === "cancelled" || checkpoint.status === "failed" ? checkpoint.status : "queued",
+            updatedAt: Date.now(),
+          }, { ex: 60 * 60 * 24 * 7 });
         }
         const finalState = await redis.get<any>(stateKey);
         if (finalState && finalState.status !== "paused" && finalState.status !== "cancelled" && finalState.status !== "failed") {
