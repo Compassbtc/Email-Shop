@@ -28,7 +28,7 @@ export async function POST(req: NextRequest) {
       const state = {id:jobId,status:"queued",total:emails.length,checked:0,valid:[],invalid:[],unconfirmed:[],emails,completedBatches:[],createdAt:Date.now(),updatedAt:Date.now()};
       await redis.set(KEY+jobId,state,{ex:TTL});
       try {
-        for(let start=0;start<emails.length;start+=BATCH) await queue.send({jobId,start,emails:emails.slice(start,start+BATCH),attempt:0});
+        const messages=[];\n        for(let start=0;start<emails.length;start+=BATCH) messages.push({body:{jobId,start,emails:emails.slice(start,start+BATCH),attempt:0}});\n        for(let offset=0;offset<messages.length;offset+=100) await queue.sendBatch(messages.slice(offset,offset+100));
       } catch(error) {
         await redis.set(KEY+jobId,{...state,status:"paused",error:"Queue publishing failed. Resume to retry.",updatedAt:Date.now()},{ex:TTL});
         throw error;
@@ -39,7 +39,7 @@ export async function POST(req: NextRequest) {
     if(!/^[0-9a-f-]{36}$/i.test(jobId)) return NextResponse.json({error:"A valid verification job ID is required."},{status:400});
     const state = await redis.get<any>(KEY+jobId);
     if(!state) return NextResponse.json({error:"Verification job was not found or has expired."},{status:404});
-    if(body.action==="status") return NextResponse.json({...state,emails:undefined,valid:undefined,invalid:undefined,unconfirmed:undefined,results:state.results||[]});
+    if(body.action==="status") return NextResponse.json({...state,emails:undefined,results:undefined,validEmails:state.status==="completed"?(state.results||[]).filter((r:any)=>r.status==="domain_accepts_mail").map((r:any)=>r.email):undefined});
     if(body.action==="pause") {
       if(state.status==="completed"||state.status==="cancelled") return NextResponse.json({error:"This job cannot be paused."},{status:409});
       await redis.set(KEY+jobId,{...state,status:"paused",updatedAt:Date.now()},{ex:TTL});
@@ -53,7 +53,7 @@ export async function POST(req: NextRequest) {
       if(state.status==="completed"||state.status==="cancelled") return NextResponse.json({error:"This job cannot be resumed."},{status:409});
       const done=new Set(state.completedBatches||[]);
       await redis.set(KEY+jobId,{...state,status:"queued",updatedAt:Date.now()},{ex:TTL});
-      for(let start=0;start<state.emails.length;start+=BATCH) if(!done.has(start)) await queue.send({jobId,start,emails:state.emails.slice(start,start+BATCH),attempt:0});
+      const messages=[];\n      for(let start=0;start<state.emails.length;start+=BATCH) if(!done.has(start)) messages.push({body:{jobId,start,emails:state.emails.slice(start,start+BATCH),attempt:0}});\n      for(let offset=0;offset<messages.length;offset+=100) await queue.sendBatch(messages.slice(offset,offset+100));
       return NextResponse.json({jobId,status:"queued"});
     }
     return NextResponse.json({error:"Unsupported action."},{status:400});
