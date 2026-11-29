@@ -15,6 +15,10 @@
       {
         "binding": "EXTRACTION_QUEUE",
         "queue": "email-shop-extraction"
+      },
+      {
+        "binding": "VERIFICATION_QUEUE",
+        "queue": "email-shop-verification"
       }
     ],
     "consumers": [
@@ -28,6 +32,21 @@
       },
       {
         "queue": "email-shop-extraction-dlq",
+        "max_batch_size": 1,
+        "max_batch_timeout": 1,
+        "max_retries": 3,
+        "max_concurrency": 1
+      },
+      {
+        "queue": "email-shop-verification",
+        "max_batch_size": 1,
+        "max_batch_timeout": 1,
+        "max_retries": 5,
+        "max_concurrency": 4,
+        "dead_letter_queue": "email-shop-verification-dlq"
+      },
+      {
+        "queue": "email-shop-verification-dlq",
         "max_batch_size": 1,
         "max_batch_timeout": 1,
         "max_retries": 3,
