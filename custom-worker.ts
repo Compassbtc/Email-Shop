@@ -6,8 +6,10 @@ import { assertPublicHttpUrl } from "./src/lib/security";
 type ExtractionQueueJob = { jobId: string; mode?: "discover" | "pages"; domain?: string; keyword?: string; country?: string; urls?: string[]; startIndex?: number; autoRecoveryAttempts?: number; authorized: true };
 type QueueMessage = { body: ExtractionQueueJob; ack(): void; retry(options?: { delaySeconds?: number }): void };
 type QueueBatch = { queue: string; messages: QueueMessage[] };
+type VerifyQueueJob = { jobId:string; start:number; emails:string[]; attempt?:number };
 interface Env {
   EXTRACTION_QUEUE: { send(message: ExtractionQueueJob): Promise<void> };
+  VERIFICATION_QUEUE: { send(message: VerifyQueueJob): Promise<void> };
   UPSTASH_REDIS_REST_URL: string;
   UPSTASH_REDIS_REST_TOKEN: string;
   EXTRACTOR_SERVICE_URL: string;
@@ -102,6 +104,70 @@ async function inspectUrls(rawUrls: string[], env: Env, country = "") {
 export default {
   fetch: openNextHandler.fetch,
   async queue(batch: QueueBatch, env: Env) {
+    const redis = new Redis({ url: env.UPSTASH_REDIS_REST_URL, token: env.UPSTASH_REDIS_REST_TOKEN });
+    if (batch.queue === "email-shop-verification") {
+      for (const message of batch.messages) {
+        const job = message.body as unknown as VerifyQueueJob;
+        if (!job || typeof job.jobId !== "string" || !Array.isArray(job.emails)) { message.ack(); continue; }
+        const key = "email-shop:verify:job:" + job.jobId;
+        const lock = "email-shop:verify:lock:" + job.jobId + ":" + job.start;
+        const acquired = await redis.set(lock, "1", { nx:true, ex:120 });
+        if (!acquired) { message.retry({delaySeconds:15}); continue; }
+        try {
+          const state = await redis.get<any>(key);
+          if (!state || state.status === "paused" || state.status === "cancelled" || state.completedBatches?.includes(job.start)) { message.ack(); continue; }
+          const excluded = new Set(["gmail.com","googlemail.com","outlook.com","outlook.co.uk","hotmail.com","hotmail.co.uk","live.com","live.co.uk","msn.com"]);
+          const domains = [...new Set(job.emails.map((email:string)=>email.split("@")[1]||"").filter((domain:string)=>domain && !excluded.has(domain)))];
+          const mx = new Map<string,string>();
+          await Promise.all(domains.map(async (domain:string) => {
+            try {
+              let found = false, missing = false;
+              for (const endpoint of ["https://cloudflare-dns.com/dns-query","https://dns.google/resolve"]) {
+                const url = new URL(endpoint); url.searchParams.set("name",domain); url.searchParams.set("type","MX");
+                const response = await fetch(url,{headers:endpoint.includes("cloudflare-dns.com")?{accept:"application/dns-json"}:{accept:"application/json"},signal:AbortSignal.timeout(5000)});
+                if (!response.ok) continue;
+                const data:any = await response.json();
+                if (data.Status === 3 || (data.Status === 0 && (data.Answer||[]).some((a:any)=>a.type===15 && String(a.data||"").trim()==="0 ."))) { missing=true; break; }
+                if (data.Status === 0 && (data.Answer||[]).some((a:any)=>a.type===15 && a.data)) { found=true; break; }
+              }
+              mx.set(domain,found?"found":missing?"missing":"not_checked");
+            } catch { mx.set(domain,"not_checked"); }
+          }));
+          const valid:string[]=[]; const invalid:string[]=[]; const unconfirmed:string[]=[];
+          for (const raw of job.emails) {
+            const email=String(raw).trim().toLowerCase(), parts=email.split("@"), domain=parts[1]||"";
+            const labels=domain.split(".");
+            const syntax=parts.length===2 && email.length<=254 && parts[0].length>0 && parts[0].length<=64 && /^[a-z0-9.!#$%&'*+/=?^`{|}~-]+$/i.test(parts[0]) && !parts[0].startsWith(".") && !parts[0].endsWith(".") && !parts[0].includes("..") && labels.length>=2 && labels.every((label:string)=>label.length>0 && label.length<=63 && /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/i.test(label)) && labels[labels.length-1].length>=2;
+            if (!syntax || mx.get(domain)==="missing") invalid.push(email);
+            else if (excluded.has(domain) || mx.get(domain)==="found") valid.push(email);
+            else unconfirmed.push(email);
+          }
+          const latest=await redis.get<any>(key);
+          if (latest && latest.status!=="paused" && latest.status!=="cancelled") {
+            const results=[...(latest.results||[]),...valid.map(email=>({email,status:"domain_accepts_mail",format:"valid"})),...invalid.map(email=>({email,status:"no_mx_record",format:"invalid"})),...unconfirmed.map(email=>({email,status:"dns_lookup_failed",format:"valid"}))];
+            const completedBatches=[...new Set([...(latest.completedBatches||[]),job.start])];
+            const allDone=completedBatches.length>=Math.ceil(latest.total/100);
+            await redis.set(key,{...latest,results,validCount:results.filter((r:any)=>r.status==="domain_accepts_mail").length,invalidCount:results.filter((r:any)=>r.format==="invalid").length,unconfirmedCount:results.filter((r:any)=>r.status==="dns_lookup_failed").length,checked:results.length,completedBatches,status:allDone?"completed":"queued",updatedAt:Date.now()},{ex:604800});
+          }
+          message.ack();
+        } catch(error) {
+          console.error("EMAIL SHOP background verification batch failed",error);
+          message.retry({delaySeconds:30});
+        } finally { await redis.del(lock); }
+      }
+      return;
+    }
+    if (batch.queue === "email-shop-verification-dlq") {
+      for (const message of batch.messages) {
+        const job=message.body as unknown as VerifyQueueJob;
+        const key="email-shop:verify:job:"+job.jobId;
+        const state=await redis.get<any>(key);
+        if(state && state.status!=="paused" && state.status!=="cancelled") await redis.set(key,{...state,status:"failed",error:"A verification batch failed after automatic retries. Resume to retry unfinished batches.",updatedAt:Date.now()},{ex:604800});
+        message.ack();
+      }
+      return;
+    }
+
     if (!env.UPSTASH_REDIS_REST_URL || !env.UPSTASH_REDIS_REST_TOKEN) throw new Error("Background extraction storage is not configured.");
     const redis = new Redis({ url: env.UPSTASH_REDIS_REST_URL, token: env.UPSTASH_REDIS_REST_TOKEN });
     if (batch.queue === "email-shop-extraction-dlq") {
