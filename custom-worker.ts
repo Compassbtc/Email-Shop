@@ -17,8 +17,8 @@ type ExtractedRow = { email: string; website: string; business: string; country?
 const EMAIL_RE = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
 const EXCLUDED = new Set(["gmail.com","googlemail.com","outlook.com","outlook.co.uk","hotmail.com","hotmail.co.uk","live.com","live.co.uk","msn.com"]);
 const MAX_PAGE_BYTES = 450_000;
-const MAX_BACKGROUND_PAGES = 10000;
-const DISCOVERY_RESULTS_PER_DOMAIN = 200;
+const MAX_BACKGROUND_PAGES = 1000;
+const DISCOVERY_RESULTS_PER_DOMAIN = 20;
 
 const CONTINENT_COUNTRIES: Record<string, string> = {
   "Asia": "Afghanistan OR Armenia OR Azerbaijan OR Bahrain OR Bangladesh OR Bhutan OR Brunei OR Cambodia OR China OR Cyprus OR Georgia OR India OR Indonesia OR Iran OR Iraq OR Israel OR Japan OR Jordan OR Kazakhstan OR Kuwait OR Kyrgyzstan OR Laos OR Lebanon OR Malaysia OR Maldives OR Mongolia OR Myanmar OR Nepal OR North Korea OR Oman OR Pakistan OR Palestine OR Philippines OR Qatar OR Saudi Arabia OR Singapore OR South Korea OR Sri Lanka OR Syria OR Taiwan OR Tajikistan OR Thailand OR Timor-Leste OR Turkey OR Turkmenistan OR United Arab Emirates OR Uzbekistan OR Vietnam OR Yemen",
