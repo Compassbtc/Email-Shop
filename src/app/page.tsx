@@ -226,20 +226,20 @@ export default function Home() {
         if(searchKeyword.trim()){
           await startKeywordBackground();
         }else{
-          const urls=input.split(/[\\s,]+/).filter(Boolean);
+          const urls=input.split(/[\s,]+/).filter(Boolean);
           if(!urls.length)throw new Error("Enter a keyword or paste website URLs.");
           if(!backgroundAuthorized)throw new Error("Confirm that you own or have explicit permission to inspect every approved domain.");
-          const domains=[...new Set(approvedDomains.split(/[\\s,;]+/).map(value=>value.trim().toLowerCase().replace(/^https?:\\/\\//,"").replace(/^www\\./,"").replace(/\\/$/,"")).filter(Boolean))];
+          const domains=[...new Set(approvedDomains.split(/[\s,;]+/).map(value=>value.trim().toLowerCase().replace(/^https?:\/\//,"").replace(/^www\./,"").replace(/\/$/,"")).filter(Boolean))];
           if(!domains.length)throw new Error("Enter the approved domains for these website URLs.");
           if(domains.length>50)throw new Error("You can approve up to 50 domains per job.");
-          for(const domain of domains){if(!/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,}$/i.test(domain))throw new Error("Invalid domain: "+domain);}
+          for(const domain of domains){if(!/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/i.test(domain))throw new Error("Invalid domain: "+domain);}
           const res=await fetch("/api/extract/background",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"start-pages",urls,approvedDomains:domains,authorized:true,keyword:"Submitted website URLs",country:allCountries?"":searchCountry.trim(),rows:resultRows.length?resultRows:(savedExtractCollection?.rows||[])})});
           const data=await readApiResponse(res);
           if(!res.ok)throw new Error(data.error||"Could not queue these websites for background extraction.");
           setBackgroundJobId(data.jobId);localStorage.setItem(BACKGROUND_JOB_KEY,data.jobId);
           setBackgroundStatus(data);
           setNotice("Your website extraction has been queued in Cloudflare. "+data.total+" approved websites will be processed in the background, even when you close this page.");
-        }}else if(tool==="verify"){
+        }        }}else if(tool==="verify"){
         const list=extractEmails(input);if(!list.length)throw new Error("Paste email addresses or upload a file.");
         const all:any[]=[];
         for(let i=0;i<list.length;i+=10000){
