@@ -134,14 +134,29 @@ export default function Home() {
     try{
       localStorage.setItem(EXTRACT_JOB_KEY,JSON.stringify(job));
       for(let i=job.nextIndex;i<job.candidates.length;i+=EXTRACT_BATCH_SIZE){
-        // Each request processes five websites concurrently. The pause keeps the run below the 30-requests/minute limit.
+        // Each request processes five websites concurrently. Keep within the API rate limit.
         await new Promise(resolve=>setTimeout(resolve,2200));
         const batch=job.candidates.slice(i,i+EXTRACT_BATCH_SIZE);
-        const res=await fetch("/api/extract/search",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({phase:"process",urls:batch.map(x=>x.url),country:job.country})});
-        const data=await readApiResponse(res);
-        if(!res.ok)throw new Error(data.error||"A website batch failed.");
-        for(const row of data.emails||[])if(!excludedMailboxDomains.has(String(row.email).split("@")[1]?.toLowerCase()||"")&&!collected.has(row.email))collected.set(row.email,row);
-        errors.push(...(data.errors||[]));visited+=data.sitesVisited||0;
+        let data:any=null;
+        let batchFailure="";
+        for(let attempt=0;attempt<2;attempt++){
+          try{
+            const res=await fetch("/api/extract/search",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({phase:"process",urls:batch.map(x=>x.url),country:job.country}),signal:AbortSignal.timeout(65000)});
+            data=await readApiResponse(res);
+            if(!res.ok)throw new Error(data.error||"A website batch failed.");
+            batchFailure="";
+            break;
+          }catch(error:any){
+            batchFailure=error?.message||"The website batch timed out.";
+            if(attempt===0)await new Promise(resolve=>setTimeout(resolve,1500));
+          }
+        }
+        if(batchFailure){
+          errors.push(`Websites ${i+1}-${Math.min(i+batch.length,job.candidates.length)} skipped after retry: ${batchFailure}`);
+        }else{
+          for(const row of data.emails||[])if(!excludedMailboxDomains.has(String(row.email).split("@")[1]?.toLowerCase()||"")&&!collected.has(row.email))collected.set(row.email,row);
+          errors.push(...(data.errors||[]));visited+=data.sitesVisited||0;
+        }
         job={...job,nextIndex:Math.min(i+batch.length,job.candidates.length),rows:[...collected.values()],errors,visited,updatedAt:Date.now()};
         localStorage.setItem(EXTRACT_JOB_KEY,JSON.stringify(job));
         const collection:SavedExtractCollection={version:1,rows:job.rows,updatedAt:Date.now()};
@@ -150,7 +165,7 @@ export default function Home() {
         setSavedExtractJob(job);
         setResultRows(job.rows);
         setExtractProgress({done:job.nextIndex,total:job.candidates.length});
-        setNotice(`Checking websites: ${job.nextIndex} of ${job.candidates.length}. Found ${collected.size} unique email(s) so far. Progress is saved on this device.`);
+        setNotice(`Checking websites: ${job.nextIndex} of ${job.candidates.length}. Found ${collected.size} unique email(s) so far. Progress is saved on this device.${batchFailure?" A slow batch was skipped after one retry.":""}`);
       }
       const rows=[...collected.values()];
       setResultRows(rows);
