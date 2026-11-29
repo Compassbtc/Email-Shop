@@ -171,7 +171,7 @@ export default function Home() {
           const job:SavedExtractJob={version:1,keyword:searchKeyword,country,candidates,nextIndex:0,rows:existingRows,errors:[],visited:0,updatedAt:Date.now()};
           setExtractProgress({done:0,total:candidates.length});
           setSavedExtractJob(job);
-          try{localStorage.setItem(EXTRACT_JOB_KEY,JSON.stringify(job));}catch{throw new Error("Browser storage is full. Clear some device storage before starting a resumable 1,000-site run.");}
+          try{localStorage.setItem(EXTRACT_JOB_KEY,JSON.stringify(job));}catch{throw new Error("Browser storage is full. Clear some device storage before starting a resumable 10,000-site run.");}
           await processSavedExtraction(job);
         }else{
           const urls=input.split(/[\s,]+/).filter(Boolean);
