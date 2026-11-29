@@ -33,7 +33,7 @@ function decode(value) {
   return value.replace(/&amp;/gi,"&").replace(/&quot;/gi,'"').replace(/&#39;|&apos;/gi,"'").replace(/&lt;/gi,"<").replace(/&gt;/gi,">");
 }
 function emailsIn(value) {
-  const decoded=decode(value).replace(/&commat;|&#64;|&#x40;/gi,"@").replace(/&period;|&#46;|&#x2e;/gi,".").replace(/\\s*(?:\\[\\s*at\\s*\\]|\\(\\s*at\\s*\\)|\\s+at\\s+)\\s*/gi,"@").replace(/\\s*(?:\\[\\s*dot\\s*\\]|\\(\\s*dot\\s*\\)|\\s+dot\\s+)\\s*/gi,".");
+  const decoded=decode(value).replace(/&commat;|&#64;|&#x40;/gi,"@").replace(/&period;|&#46;|&#x2e;/gi,".").replace(/\s*(?:\[\s*at\s*\]|\(\s*at\s*\)|\s+at\s+)\s*/gi,"@").replace(/\s*(?:\[\s*dot\s*\]|\(\s*dot\s*\)|\s+dot\s+)\s*/gi,".");
   return [...new Set((decoded.match(EMAIL_RE)||[]).map(x=>x.toLowerCase()))].filter(email=>{
     const domain=email.split("@")[1]||"";
     return !EXCLUDED.has(domain) && !["example.com","example.org","example.net","company.com"].includes(domain) && !/\.(png|jpe?g|gif|webp|svg|ico|pdf|css|js)$/i.test(domain);
@@ -81,7 +81,7 @@ function contactLinks(html,base){
 async function sitemapLinks(base){
   const locations = [new URL('/sitemap.xml', base.origin).toString()];
   try { const robots = await fetchPage(new URL('/robots.txt', base.origin).toString());
-    for (const line of robots.html.split(/\r?\n/)) { const m=line.match(/^\s*sitemap:\s*(https?:\/\/\\S+)/i); if(m){try{const u=new URL(m[1]);if(u.origin===base.origin)locations.push(u.toString());}catch{}} }
+    for (const line of robots.html.split(/\r?\n/)) { const m=line.match(/^\s*sitemap:\s*(https?:\/\/\S+)/i); if(m){try{const u=new URL(m[1]);if(u.origin===base.origin)locations.push(u.toString());}catch{}} }
   } catch {}
   const found=[];
   for (const sitemapUrl of [...new Set(locations)].slice(0,2)) {
