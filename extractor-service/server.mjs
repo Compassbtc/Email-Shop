@@ -77,6 +77,19 @@ function contactLinks(html,base){
   while((m=re.exec(html))&&links.size<MAX_CONTACT_PAGES){const href=decode(m[1]);const label=(m[2].replace(/<[^>]*>/g," ")+" "+href).replace(/\s+/g," ");if(!CONTACT_PATH.test(label))continue;try{const target=new URL(href,base);if(target.origin===base.origin&&["http:","https:"].includes(target.protocol)){target.hash="";links.add(target.toString());}}catch{}}
   return [...links];
 }
+async function sitemapLinks(base){
+  const locations = [new URL('/sitemap.xml', base.origin).toString()];
+  try { const robots = await fetchPage(new URL('/robots.txt', base.origin).toString());
+    for (const line of robots.html.split(/\\r?\\n/)) { const m=line.match(/^\\s*sitemap:\\s*(https?:\\/\\/\\S+)/i); if(m){try{const u=new URL(m[1]);if(u.origin===base.origin)locations.push(u.toString());}catch{}} }
+  } catch {}
+  const found=[];
+  for (const sitemapUrl of [...new Set(locations)].slice(0,2)) {
+    try { const doc=await fetchPage(sitemapUrl); const re=/<loc>\\s*([^<]+)\\s*<\\/loc>/gi; let m;
+      while((m=re.exec(doc.html)) && found.length<12){try{const u=new URL(decode(m[1].trim()));if(u.origin===base.origin && (CONTACT_PATH.test(u.pathname) || /\\.pdf(?:[?#]|$)/i.test(u.pathname)))found.push(u.toString());}catch{}}
+    } catch {}
+  }
+  return [...new Set(found)].slice(0,12);
+}
 async function searchFreeSerp(query,offset){
   const endpoint=new URL("https://freeserp.ai/api.php");endpoint.searchParams.set("index","sites");endpoint.searchParams.set("q",query);endpoint.searchParams.set("size","100");endpoint.searchParams.set("from",String(offset));
   const response=await fetch(endpoint,{headers:{"accept":"application/json","user-agent":"EMAIL-SHOP/1.0 (public contact discovery)"},signal:AbortSignal.timeout(10000)});
@@ -104,7 +117,7 @@ async function handle(body){
       // This increases coverage while keeping discovery bounded to a small set of useful pages.
       const main=emailsIn(searchable(page.html));add(main);
       for(const match of page.html.matchAll(/href\\s*=\\s*["']mailto:([^"'?]+)/gi))add(emailsIn(decode(match[1])));
-      const extraLinks=contactLinks(page.html,page.url);
+      const extraLinks=[...new Set([...contactLinks(page.html,page.url),...(await sitemapLinks(page.url))])].slice(0,12);
       await Promise.all(extraLinks.map(async link=>{try{const second=await fetchPage(link);add(emailsIn(searchable(second.html)));for(const match of second.html.matchAll(/href\\s*=\\s*["']mailto:([^"'?]+)/gi))add(emailsIn(decode(match[1])));}catch(e){errors.push(link+": "+(e?.message||"Could not fetch"));}}));
     }catch(e){errors.push(raw+": "+(e?.message||"Could not fetch"));}}));
     return {emails:[...found.values()],sitesVisited,errors:errors.slice(0,10)};
