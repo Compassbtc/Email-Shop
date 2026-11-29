@@ -229,7 +229,7 @@ export default function Home() {
           setBackgroundJobId(data.jobId);localStorage.setItem(BACKGROUND_JOB_KEY,data.jobId);
           setBackgroundStatus(data);
           setNotice("Your website extraction has been queued in Cloudflare. "+data.total+" approved websites will be processed in the background, even when you close this page.");
-        }        }}else if(tool==="verify"){
+        }}else if(tool==="verify"){
         const list=extractEmails(input);if(!list.length)throw new Error("Paste email addresses or upload a file.");
         const all:any[]=[];
         for(let i=0;i<list.length;i+=10000){
