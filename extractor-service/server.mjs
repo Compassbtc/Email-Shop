@@ -1,6 +1,7 @@
 import http from "node:http";
 import dns from "node:dns/promises";
 import ipaddr from "ipaddr.js";
+import pdfParse from "pdf-parse";
 
 const PORT = Number(process.env.PORT || 10000);
 const SERVICE_TOKEN = process.env.EXTRACTOR_SERVICE_TOKEN || "";
@@ -63,12 +64,12 @@ async function fetchPage(raw) {
     if(response.status>=300 && response.status<400) throw new Error("Website redirects are blocked. Use its final URL.");
     if(!response.ok) throw new Error("Website returned "+response.status);
     const type=response.headers.get("content-type")||"";
-    if(!type.includes("text/html")&&!type.includes("text/plain")) throw new Error("Not an HTML or text page");
+    if(!type.includes("text/html")&&!type.includes("text/plain")&&!type.includes("application/pdf")) throw new Error("Not an HTML, text, or PDF document");
     if(!response.body) throw new Error("Empty response");
     const reader=response.body.getReader(), chunks=[]; let total=0;
-    while(true){const part=await reader.read();if(part.done)break;total+=part.value.byteLength;if(total>500000){await reader.cancel();throw new Error("Page exceeds the 500 KB processing limit");}chunks.push(part.value);}
+    while(true){const part=await reader.read();if(part.done)break;total+=part.value.byteLength;if(total>(type.includes("application/pdf")?2000000:500000)){await reader.cancel();throw new Error("Document exceeds the processing size limit");}chunks.push(part.value);}
     const bytes=new Uint8Array(total);let offset=0;for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.length;}
-    return {url,html:new TextDecoder().decode(bytes)};
+    return {url,contentType:type,buffer:bytes,html:type.includes("application/pdf")?"":new TextDecoder().decode(bytes)};
   } finally {clearTimeout(timer);}
 }
 function searchable(html){return html.replace(/<(script|style|noscript|svg|template)\b[^>]*>[\s\S]*?<\/\1\s*>/gi," ").replace(/<!--[\s\S]*?-->/g," ");}
@@ -80,7 +81,7 @@ function contactLinks(html,base){
 async function sitemapLinks(base){
   const locations = [new URL('/sitemap.xml', base.origin).toString()];
   try { const robots = await fetchPage(new URL('/robots.txt', base.origin).toString());
-    for (const line of robots.html.split(/\r?\\n/)) { const m=line.match(/^\s*sitemap:\s*(https?:\/\/\\S+)/i); if(m){try{const u=new URL(m[1]);if(u.origin===base.origin)locations.push(u.toString());}catch{}} }
+    for (const line of robots.html.split(/\r?\n/)) { const m=line.match(/^\s*sitemap:\s*(https?:\/\/\\S+)/i); if(m){try{const u=new URL(m[1]);if(u.origin===base.origin)locations.push(u.toString());}catch{}} }
   } catch {}
   const found=[];
   for (const sitemapUrl of [...new Set(locations)].slice(0,2)) {
@@ -111,16 +112,33 @@ async function search(query,offset){
 async function handle(body){
   if(body?.phase==="process"){
     const urls=Array.isArray(body.urls)?body.urls.slice(0,BATCH_SIZE).filter(x=>typeof x==="string"):[];
-    const found=new Map(),errors=[];let sitesVisited=0;
-    await Promise.all(urls.map(async raw=>{try{const page=await fetchPage(raw);sitesVisited++;const add=items=>{for(const email of items)if(!found.has(email))found.set(email,{email,website:page.url.origin,business:page.url.hostname,country:typeof body.country==="string"?body.country.slice(0,80):""});};
-      // Always inspect relevant same-origin contact pages, even when the homepage has emails.
-      // This increases coverage while keeping discovery bounded to a small set of useful pages.
-      const main=emailsIn(searchable(page.html));add(main);
-      for(const match of page.html.matchAll(/href\s*=\s*["']mailto:([^"'?]+)/gi))add(emailsIn(decode(match[1])));
-      const extraLinks=[...new Set([...contactLinks(page.html,page.url),...(await sitemapLinks(page.url))])].slice(0,12);
-      await Promise.all(extraLinks.map(async link=>{try{const second=await fetchPage(link);add(emailsIn(searchable(second.html)));for(const match of second.html.matchAll(/href\s*=\s*["']mailto:([^"'?]+)/gi))add(emailsIn(decode(match[1])));}catch(e){errors.push(link+": "+(e?.message||"Could not fetch"));}}));
-    }catch(e){errors.push(raw+": "+(e?.message||"Could not fetch"));}}));
-    return {emails:[...found.values()],sitesVisited,errors:errors.slice(0,10)};
+    const found=new Map(),errors=[];let sitesVisited=0,documentsRead=0;
+    await Promise.all(urls.map(async raw=>{
+      try{
+        const page=await fetchPage(raw);sitesVisited++;
+        const add=items=>{for(const email of items)if(!found.has(email))found.set(email,{email,website:page.url.origin,business:page.url.hostname,country:typeof body.country==="string"?body.country.slice(0,80):""});};
+        const readDocument=async doc=>{
+          if(doc.contentType.includes("application/pdf")){
+            if(documentsRead>=2)return;
+            documentsRead++;
+            try{const parsed=await pdfParse(Buffer.from(doc.buffer));add(emailsIn(parsed.text||""));}
+            catch(e){errors.push(doc.url.toString()+": PDF text could not be read");}
+          }else{
+            add(emailsIn(searchable(doc.html)));
+            for(const match of doc.html.matchAll(/href\s*=\s*["']mailto:([^"'?]+)/gi))add(emailsIn(decode(match[1])));
+          }
+        };
+        await readDocument(page);
+        if(!page.contentType.includes("application/pdf")){
+          const extraLinks=[...new Set([...contactLinks(page.html,page.url),...(await sitemapLinks(page.url))])].slice(0,12);
+          await Promise.all(extraLinks.map(async link=>{
+            try{const second=await fetchPage(link);sitesVisited++;await readDocument(second);}
+            catch(e){errors.push(link+": "+(e?.message||"Could not fetch"));}
+          }));
+        }
+      }catch(e){errors.push(raw+": "+(e?.message||"Could not fetch"));}
+    }));
+    return {emails:[...found.values()],sitesVisited,documentsRead,errors:errors.slice(0,20)};
   }
   const keyword=typeof body?.keyword==="string"?body.keyword.trim().slice(0,100):"";
   const country=typeof body?.country==="string"?body.country.trim().slice(0,80):"";
