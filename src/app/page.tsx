@@ -161,7 +161,7 @@ export default function Home() {
         let batchFailure="";
         for(let attempt=0;attempt<3;attempt++){
           try{
-            const res=await fetch("/api/extract/search",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({phase:"process",urls:batch.map(x=>x.url),country:job.country}),signal:AbortSignal.timeout(65000)});
+            const res=await fetch("/api/extract/search",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({phase:"process",urls:batch.map(x=>x.url),country:job.country}),signal:AbortSignal.timeout(90000)});
             data=await readApiResponse(res);
             if(!res.ok)throw new Error(data.error||"A website batch failed.");
             batchFailure="";
