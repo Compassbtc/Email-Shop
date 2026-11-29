@@ -186,7 +186,32 @@ export default {
           for (let start = (latest.urls || []).length; start < merged.length; start += 5) {
             await env.EXTRACTION_QUEUE.send({ jobId: job.jobId, mode: "pages", urls: merged.slice(start, start + 5), startIndex: start, authorized: true });
           }
-          await redis.set(stateKey, next, { ex: 60 * 60 * 24 * 7 });
+          const stateLock = "email-shop:extract:state-lock:" + job.jobId;
+          let stateAcquired = false;
+          for (let attempt = 0; attempt < 20 && !stateAcquired; attempt++) {
+            stateAcquired = !!(await redis.set(stateLock, "1", { nx: true, ex: 30 }));
+            if (!stateAcquired) await new Promise((resolve) => setTimeout(resolve, 100));
+          }
+          if (!stateAcquired) throw new Error("Could not safely save discovered websites. The discovery batch will retry.");
+          try {
+            const current = await redis.get<any>(stateKey);
+            if (current) {
+              const currentUrls = current.urls || [];
+              const combined = [...new Set([...currentUrls, ...merged])].slice(0, MAX_BACKGROUND_PAGES);
+              const updated = {
+                ...current,
+                urls: combined,
+                total: combined.length,
+                discoveredDomains: [...new Set([...(current.discoveredDomains || []), domain])],
+                discoveryRemaining: Math.max(0, (current.discoveryRemaining || 1) - 1),
+                status: Math.max(0, (current.discoveryRemaining || 1) - 1) === 0 && combined.length === 0 ? "completed" : "queued",
+                updatedAt: Date.now(),
+              };
+              await redis.set(stateKey, updated, { ex: 60 * 60 * 24 * 7 });
+            }
+          } finally {
+            await redis.del(stateLock);
+          }
           message.ack();
         } catch (error) {
           console.error("EMAIL SHOP background keyword discovery failed", error);
