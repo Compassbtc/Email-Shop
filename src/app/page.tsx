@@ -191,7 +191,7 @@ export default function Home() {
           const candidateMap=new Map<string,{title:string;url:string}>();
           let offset=0;
           let discoveryError="";
-          while(offset<10000&&candidateMap.size<10000){
+          while(offset<1000&&candidateMap.size<1000){
             if(offset>0)await new Promise(resolve=>setTimeout(resolve,2200));
             try{
               const discover=await fetch("/api/extract/search",{method:"POST",headers,body:JSON.stringify({keyword:searchKeyword,country,offset,urls:offset===0?input.split(/[\\s,]+/).filter(Boolean).slice(0,10):[]})});
@@ -200,7 +200,7 @@ export default function Home() {
               for(const candidate of plan.candidates||[]){
                 try{const host=new URL(candidate.url).hostname.toLowerCase().replace(/^www\./,"");if(!candidateMap.has(host))candidateMap.set(host,candidate);}catch{/* Ignore malformed search candidates. */}
               }
-              setNotice(`Discovering websites: ${Math.min(offset+100,10000)} of up to 10,000 search positions. Found ${candidateMap.size} unique websites so far.`);
+              setNotice(`Discovering websites: ${Math.min(offset+100,1000)} of up to 1,000 search positions. Found ${candidateMap.size} unique websites so far.`);
               if(!plan.hasMore||plan.nextOffset===null||!plan.nextOffset)break;
               offset=plan.nextOffset;
             }catch(error:any){
@@ -209,14 +209,14 @@ export default function Home() {
               break;
             }
           }
-          const candidates=[...candidateMap.values()].slice(0,10000);
+          const candidates=[...candidateMap.values()].slice(0,1000);
           if(!candidates.length)throw new Error(discoveryError||"No websites were discovered.");
           if(discoveryError)setNotice(`Discovery returned ${candidates.length} websites before pausing: ${discoveryError}. Processing the websites already found.`);
           const existingRows=resultRows.length?resultRows:(savedExtractCollection?.rows||[]);
           const job:SavedExtractJob={version:1,keyword:searchKeyword,country,candidates,nextIndex:0,rows:existingRows,errors:[],visited:0,updatedAt:Date.now()};
           setExtractProgress({done:0,total:candidates.length});
           setSavedExtractJob(job);
-          try{localStorage.setItem(EXTRACT_JOB_KEY,JSON.stringify(job));}catch{throw new Error("Browser storage is full. Clear some device storage before starting a resumable 10,000-site run.");}
+          try{localStorage.setItem(EXTRACT_JOB_KEY,JSON.stringify(job));}catch{throw new Error("Browser storage is full. Clear some device storage before starting a resumable 1,000-site run.");}
           await processSavedExtraction(job);
         }else{
           const urls=input.split(/[\s,]+/).filter(Boolean);
@@ -284,8 +284,8 @@ export default function Home() {
         <label>{tool==="extract"?"Or paste website URLs (optional)":tool==="send"?"Recipient email addresses":"Email addresses or text"}</label>
         <textarea value={input} onChange={e=>setInput(e.target.value)} placeholder={tool==="extract"?"https://example.com\nhttps://another-site.com":"Paste email addresses, a list, or text containing email addresses…"} rows={tool==="send"?4:tool==="extract"?4:8}/>
         {tool==="extract"&&<div className="hint">Keyword and country search checks public website results. Enter a country or continent (Asia, Africa, Europe, North America, South America, Oceania). Choose All Countries to search without a country filter.</div>}
-                 {tool==="extract"&&<div className="smtpBox"><h3>Background keyword search</h3><p>Enter multiple approved domains, separated by commas or new lines. EMAIL SHOP searches for your keyword on those domains, then Cloudflare processes up to 10,000 matching pages in the background, in batches of 5.</p><label>Approved domains</label><textarea value={approvedDomains} onChange={e=>setApprovedDomains(e.target.value)} rows={3} placeholder={"company1.com\ncompany2.com\ncompany3.com"}/><label><input type="checkbox" checked={backgroundAuthorized} onChange={e=>setBackgroundAuthorized(e.target.checked)}/> I own or have explicit permission to inspect every domain listed above.</label><div className="actions"><button className="secondary" type="button" disabled={busy||!backgroundAuthorized} onClick={async()=>{try{setBusy(true);await startKeywordBackground();}catch(e:any){setNotice(e.message);}finally{setBusy(false);}}}>Start background keyword search</button>{backgroundJobId&&<><button className="secondary" type="button" onClick={async()=>{try{await backgroundAction("pause");}catch(e:any){setNotice(e.message);}}}>Pause</button><button className="secondary" type="button" onClick={async()=>{try{await backgroundAction("resume");}catch(e:any){setNotice(e.message);}}}>Resume</button><button className="secondary" type="button" onClick={async()=>{try{await backgroundAction("cancel");}catch(e:any){setNotice(e.message);}}}>Cancel</button></>}</div>{backgroundJobId&&<p><b>Job:</b> {backgroundJobId}<br/><b>Status:</b> {backgroundStatus?.status||"Checking"} · {backgroundStatus?.discoveredDomains?.length||0}/{backgroundStatus?.approvedDomains?.length||0} domains searched · {backgroundStatus?.nextIndex||0}/{backgroundStatus?.total||0} websites processed · {backgroundStatus?.rows?.length||0} unique emails</p>}</div>}
-         {tool==="extract"&&<div className="hint">Background keyword jobs are queued by Cloudflare, checkpointed in Redis and retried automatically. Render handles website-page extraction. The job target is up to 10,000 websites.</div>}
+                 {tool==="extract"&&<div className="smtpBox"><h3>Background keyword search</h3><p>Enter multiple approved domains, separated by commas or new lines. EMAIL SHOP searches for your keyword on those domains, then Cloudflare processes up to 1,000 matching pages in the background, in batches of 5.</p><label>Approved domains</label><textarea value={approvedDomains} onChange={e=>setApprovedDomains(e.target.value)} rows={3} placeholder={"company1.com\ncompany2.com\ncompany3.com"}/><label><input type="checkbox" checked={backgroundAuthorized} onChange={e=>setBackgroundAuthorized(e.target.checked)}/> I own or have explicit permission to inspect every domain listed above.</label><div className="actions"><button className="secondary" type="button" disabled={busy||!backgroundAuthorized} onClick={async()=>{try{setBusy(true);await startKeywordBackground();}catch(e:any){setNotice(e.message);}finally{setBusy(false);}}}>Start background keyword search</button>{backgroundJobId&&<><button className="secondary" type="button" onClick={async()=>{try{await backgroundAction("pause");}catch(e:any){setNotice(e.message);}}}>Pause</button><button className="secondary" type="button" onClick={async()=>{try{await backgroundAction("resume");}catch(e:any){setNotice(e.message);}}}>Resume</button><button className="secondary" type="button" onClick={async()=>{try{await backgroundAction("cancel");}catch(e:any){setNotice(e.message);}}}>Cancel</button></>}</div>{backgroundJobId&&<p><b>Job:</b> {backgroundJobId}<br/><b>Status:</b> {backgroundStatus?.status||"Checking"} · {backgroundStatus?.discoveredDomains?.length||0}/{backgroundStatus?.approvedDomains?.length||0} domains searched · {backgroundStatus?.nextIndex||0}/{backgroundStatus?.total||0} websites processed · {backgroundStatus?.rows?.length||0} unique emails</p>}</div>}
+         {tool==="extract"&&<div className="hint">Background keyword jobs are queued by Cloudflare, checkpointed in Redis and retried automatically. Render handles website-page extraction. The job target is up to 1,000 websites.</div>}
         <div className="fileRow"><label className="uploadLabel">＋ Upload TXT / CSV / Excel <input type="file" accept=".txt,.csv,.xls,.xlsx" onChange={e=>handleFile(e.target.files?.[0])}/></label><span>{fileName?`Loaded: ${fileName}`:"Maximum file size: 5 MB"}</span></div>
         {tool==="send"&&<><label>Subject</label><input value={subject} onChange={e=>setSubject(e.target.value)} placeholder="Your subject line"/><div className="smtpBox"><h3>Your SMTP settings</h3><p>These details are used only for this session and the current request. They are not saved in EMAIL SHOP.</p>
           <div className="smtpGrid"><div><label>SMTP Host</label><input value={smtp.host} onChange={e=>setSmtp({...smtp,host:e.target.value})} placeholder="smtp.example.com"/></div><div><label>SMTP Port</label><select value={smtp.port} onChange={e=>setSmtp({...smtp,port:e.target.value})}><option value="587">587 – STARTTLS</option><option value="465">465 – SSL/TLS</option></select></div>
