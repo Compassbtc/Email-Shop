@@ -11,6 +11,7 @@ type ExtractRow = {email:string;website:string;business:string;country:string};
 type SavedExtractJob = {version:1;keyword:string;country:string;candidates:{title:string;url:string}[];nextIndex:number;rows:ExtractRow[];errors:string[];visited:number;updatedAt:number};
 const EXTRACT_JOB_KEY = "email-shop-extract-job-v1";
 const EXTRACT_COLLECTION_KEY = "email-shop-extract-collection-v1";
+const BACKGROUND_JOB_KEY = "email-shop-background-job-v1";
 type SavedExtractCollection = {version:1;rows:ExtractRow[];updatedAt:number};
 const EXTRACT_BATCH_SIZE = 5;
 const emailPattern = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
@@ -21,6 +22,8 @@ export default function Home() {
   const [consent,setConsent]=useState(false),[fileName,setFileName]=useState("");
   const [searchKeyword,setSearchKeyword]=useState(""),[searchCountry,setSearchCountry]=useState("");
   const [allCountries,setAllCountries]=useState(false);
+  const [approvedDomains,setApprovedDomains]=useState("");
+  const [backgroundJobId,setBackgroundJobId]=useState(""),[backgroundStatus,setBackgroundStatus]=useState<any>(null),[backgroundAuthorized,setBackgroundAuthorized]=useState(false);
   const [resultRows,setResultRows]=useState<{email:string;website:string;business:string;country:string}[]>([]);
   const [sortRows,setSortRows]=useState<{email:string;domain:string}[]>([]);
   const [savedExtractJob,setSavedExtractJob]=useState<SavedExtractJob|null>(null);
@@ -37,7 +40,7 @@ export default function Home() {
   },[input]);
   const [enabled,setEnabled]=useState<Record<Tool,boolean>>({extract:true,verify:true,sort:true,send:true});
   useEffect(()=>{fetch("/api/tools/status",{cache:"no-store"}).then(r=>r.ok?r.json():null).then(d=>{if(d)setEnabled({extract:d.extractor,verify:d.verifier,sort:d.sorter,send:d.sender});}).catch(()=>{});},[]);
-  useEffect(()=>{try{const saved=localStorage.getItem(EXTRACT_COLLECTION_KEY);if(saved){const collection=JSON.parse(saved) as SavedExtractCollection;if(collection?.version===1&&Array.isArray(collection.rows)){setSavedExtractCollection(collection);setResultRows(collection.rows);setOutput(["EMAIL,BUSINESS,WEBSITE,COUNTRY",...collection.rows.map(r=>[r.email,r.business,r.website,r.country].join(","))].join("\\n"));}}const raw=localStorage.getItem(EXTRACT_JOB_KEY);if(raw){const job=JSON.parse(raw) as SavedExtractJob;if(job?.version===1&&Array.isArray(job.candidates)&&Number.isInteger(job.nextIndex)&&job.nextIndex>=0&&job.nextIndex<=job.candidates.length){setSavedExtractJob(job);setResultRows(job.rows||[]);setExtractProgress({done:job.nextIndex,total:job.candidates.length});}}}catch{localStorage.removeItem(EXTRACT_JOB_KEY);}},[]);
+  useEffect(()=>{try{const backgroundId=localStorage.getItem(BACKGROUND_JOB_KEY);if(backgroundId)setBackgroundJobId(backgroundId);const saved=localStorage.getItem(EXTRACT_COLLECTION_KEY);if(saved){const collection=JSON.parse(saved) as SavedExtractCollection;if(collection?.version===1&&Array.isArray(collection.rows)){setSavedExtractCollection(collection);setResultRows(collection.rows);setOutput(["EMAIL,BUSINESS,WEBSITE,COUNTRY",...collection.rows.map(r=>[r.email,r.business,r.website,r.country].join(","))].join("\\n"));}}const raw=localStorage.getItem(EXTRACT_JOB_KEY);if(raw){const job=JSON.parse(raw) as SavedExtractJob;if(job?.version===1&&Array.isArray(job.candidates)&&Number.isInteger(job.nextIndex)&&job.nextIndex>=0&&job.nextIndex<=job.candidates.length){setSavedExtractJob(job);setResultRows(job.rows||[]);setExtractProgress({done:job.nextIndex,total:job.candidates.length});}}}catch{localStorage.removeItem(EXTRACT_JOB_KEY);}},[]);
 
   function extractEmails(text:string){
     const cleaned=text.replace(/u003e(?=[A-Z0-9._%+-]+@)/gi,"").replace(/%20(?=[A-Z0-9._%+-]+@)/gi,"");
@@ -80,6 +83,48 @@ export default function Home() {
     try{return JSON.parse(body);}
     catch{return {error:res.ok?"The server returned an unexpected response. Please try again.":`Server error (${res.status}). Please try again later.`};}
   }
+  async function backgroundAction(action:"start"|"status"|"pause"|"resume"|"cancel", startUrls?:string[], startDomains?:string[], terms?:{keyword:string;country:string}){
+    const urls=startUrls||input.split(/[\s,]+/).filter(Boolean);
+    const res=await fetch("/api/extract/background",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(action==="start"?{action,urls,approvedDomains:startDomains,keyword:terms?.keyword,country:terms?.country,authorized:backgroundAuthorized}:{action,jobId:backgroundJobId})});
+    const data=await readApiResponse(res);
+    if(!res.ok)throw new Error(data.error||"Background extraction request failed.");
+    if(data.jobId){setBackgroundJobId(data.jobId);localStorage.setItem(BACKGROUND_JOB_KEY,data.jobId);}
+    if(action==="status"){setBackgroundStatus(data);if(Array.isArray(data.rows)){const existing=savedExtractCollection?.rows||[];const known=new Set(existing.map((row:any)=>row.email));const additions=data.rows.filter((row:any)=>!known.has(row.email));if(additions.length){const rows=[...existing,...additions.map((row:any)=>({...row,country:row.country||""}))];setResultRows(rows);const collection={version:1 as const,rows,updatedAt:Date.now()};setSavedExtractCollection(collection);localStorage.setItem(EXTRACT_COLLECTION_KEY,JSON.stringify(collection));setOutput(["EMAIL,BUSINESS,WEBSITE,COUNTRY",...rows.map((r:any)=>[r.email,r.business,r.website,r.country].map((v:string)=>'"'+String(v||"").replace(/"/g,'""')+'"').join(","))].join("\\n"));}}}
+    else setBackgroundStatus(data);
+    return data;
+  }
+  async function resumeSavedExtractionInBackground(){
+    if(!savedExtractJob)throw new Error("There is no saved extraction to resume.");
+    if(!backgroundAuthorized)throw new Error("Confirm that you own or have explicit permission to inspect every approved domain.");
+    const domains=[...new Set(approvedDomains.split(/[\\s,;]+/).map(value=>value.trim().toLowerCase().replace(/^https?:\\/\\//,"").replace(/^www\\./,"").replace(/\\/$/,"")).filter(Boolean))];
+    if(!domains.length)throw new Error("Enter the domains you own or are authorized to inspect.");
+    if(domains.length>50)throw new Error("You can approve up to 50 domains per job.");
+    for(const domain of domains){if(!/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,}$/i.test(domain))throw new Error("Invalid domain: "+domain);}
+    const remaining=savedExtractJob.candidates.slice(savedExtractJob.nextIndex).map(candidate=>candidate.url);
+    if(!remaining.length)throw new Error("This saved extraction has no remaining websites.");
+    const res=await fetch("/api/extract/background",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"start-pages",urls:remaining,approvedDomains:domains,authorized:true,keyword:savedExtractJob.keyword,country:savedExtractJob.country,rows:savedExtractJob.rows})});
+    const data=await readApiResponse(res);
+    if(!res.ok)throw new Error(data.error||"Could not resume this extraction in the background.");
+    setBackgroundJobId(data.jobId);localStorage.setItem(BACKGROUND_JOB_KEY,data.jobId);
+    localStorage.removeItem(EXTRACT_JOB_KEY);setSavedExtractJob(null);
+    setNotice("Your saved run has been transferred to Cloudflare. "+data.total+" remaining websites are queued in batches of 5. It can continue while you are away.");
+  }
+  async function startKeywordBackground(){
+    const domains=[...new Set(approvedDomains.split(/[\s,;]+/).map(value=>value.trim().toLowerCase().replace(/^https?:\/\//,"").replace(/^www\./,"").replace(/\/$/,"")).filter(Boolean))];
+    if(!searchKeyword.trim())throw new Error("Enter a keyword or business type first.");
+    if(!domains.length)throw new Error("Enter at least one approved domain.");
+    if(domains.length>50)throw new Error("You can approve up to 50 domains per job.");
+    for(const domain of domains){if(!/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$/i.test(domain))throw new Error("Invalid domain: "+domain);}
+    const country=allCountries?"":searchCountry.trim();
+    await backgroundAction("start",[],domains,{keyword:searchKeyword.trim(),country});
+    setNotice("Background keyword search queued for "+domains.length+" approved domain(s). "+(allCountries?"All Countries selected.":"Country: "+country)+". Cloudflare will discover matching pages and process them while you are away.");
+  }
+  useEffect(()=>{
+    if(!backgroundJobId)return;
+    let active=true;
+    const poll=async()=>{try{const res=await fetch("/api/extract/background",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"status",jobId:backgroundJobId})});const data=await readApiResponse(res);if(active&&res.ok){setBackgroundStatus(data);if(Array.isArray(data.rows)){const existing=savedExtractCollection?.rows||[];const known=new Set(existing.map((row:any)=>row.email));const additions=data.rows.filter((row:any)=>!known.has(row.email));if(additions.length){const rows=[...existing,...additions.map((row:any)=>({...row,country:row.country||""}))];setResultRows(rows);const collection={version:1 as const,rows,updatedAt:Date.now()};setSavedExtractCollection(collection);localStorage.setItem(EXTRACT_COLLECTION_KEY,JSON.stringify(collection));setOutput(["EMAIL,BUSINESS,WEBSITE,COUNTRY",...rows.map((r:any)=>[r.email,r.business,r.website,r.country].map((v:string)=>'"'+String(v||"").replace(/"/g,'""')+'"').join(","))].join("\\n"));}}if(["completed","failed","cancelled"].includes(data.status))clearInterval(timer);}}catch{/* The worker continues even if the status check is temporarily unavailable. */}};
+    let timer:ReturnType<typeof setInterval>;poll();timer=setInterval(poll,5000);return()=>{active=false;clearInterval(timer);};
+  },[backgroundJobId,savedExtractCollection]);
   async function processSavedExtraction(initialJob:SavedExtractJob){
     let job:SavedExtractJob={...initialJob};
     const collected=new Map<string,ExtractRow>(job.rows.map(row=>[row.email,row]));
@@ -231,6 +276,8 @@ export default function Home() {
         <label>{tool==="extract"?"Or paste website URLs (optional)":tool==="send"?"Recipient email addresses":"Email addresses or text"}</label>
         <textarea value={input} onChange={e=>setInput(e.target.value)} placeholder={tool==="extract"?"https://example.com\nhttps://another-site.com":"Paste email addresses, a list, or text containing email addresses…"} rows={tool==="send"?4:tool==="extract"?4:8}/>
         {tool==="extract"&&<div className="hint">Keyword and country search checks public website results. Choose All Countries to search without a country filter.</div>}
+                 {tool==="extract"&&<div className="smtpBox"><h3>Background keyword search</h3><p>Enter multiple approved domains, separated by commas or new lines. EMAIL SHOP searches for your keyword on those domains, then Cloudflare processes up to 10,000 matching pages in the background, in batches of 5.</p><label>Approved domains</label><textarea value={approvedDomains} onChange={e=>setApprovedDomains(e.target.value)} rows={3} placeholder={"company1.com\ncompany2.com\ncompany3.com"}/><label><input type="checkbox" checked={backgroundAuthorized} onChange={e=>setBackgroundAuthorized(e.target.checked)}/> I own or have explicit permission to inspect every domain listed above.</label><div className="actions"><button className="secondary" type="button" disabled={busy||!backgroundAuthorized} onClick={async()=>{try{setBusy(true);await startKeywordBackground();}catch(e:any){setNotice(e.message);}finally{setBusy(false);}}}>Start background keyword search</button>{backgroundJobId&&<><button className="secondary" type="button" onClick={async()=>{try{await backgroundAction("pause");}catch(e:any){setNotice(e.message);}}}>Pause</button><button className="secondary" type="button" onClick={async()=>{try{await backgroundAction("resume");}catch(e:any){setNotice(e.message);}}}>Resume</button><button className="secondary" type="button" onClick={async()=>{try{await backgroundAction("cancel");}catch(e:any){setNotice(e.message);}}}>Cancel</button></>}</div>{backgroundJobId&&<p><b>Job:</b> {backgroundJobId}<br/><b>Status:</b> {backgroundStatus?.status||"Checking"} · {backgroundStatus?.discoveredDomains?.length||0}/{backgroundStatus?.approvedDomains?.length||0} domains searched · {backgroundStatus?.nextIndex||0}/{backgroundStatus?.total||0} websites processed · {backgroundStatus?.rows?.length||0} unique emails</p>}</div>}
+         {tool==="extract"&&<div className="hint">Background keyword jobs are queued by Cloudflare, checkpointed in Redis and retried automatically. Render handles website-page extraction. The job target is up to 10,000 websites.</div>}
         <div className="fileRow"><label className="uploadLabel">＋ Upload TXT / CSV / Excel <input type="file" accept=".txt,.csv,.xls,.xlsx" onChange={e=>handleFile(e.target.files?.[0])}/></label><span>{fileName?`Loaded: ${fileName}`:"Maximum file size: 5 MB"}</span></div>
         {tool==="send"&&<><label>Subject</label><input value={subject} onChange={e=>setSubject(e.target.value)} placeholder="Your subject line"/><div className="smtpBox"><h3>Your SMTP settings</h3><p>These details are used only for this session and the current request. They are not saved in EMAIL SHOP.</p>
           <div className="smtpGrid"><div><label>SMTP Host</label><input value={smtp.host} onChange={e=>setSmtp({...smtp,host:e.target.value})} placeholder="smtp.example.com"/></div><div><label>SMTP Port</label><select value={smtp.port} onChange={e=>setSmtp({...smtp,port:e.target.value})}><option value="587">587 – STARTTLS</option><option value="465">465 – SSL/TLS</option></select></div>
@@ -244,7 +291,7 @@ export default function Home() {
         
         {tool==="extract"&&savedExtractCollection&&<div className="notice"><b>Saved email collection</b><p>{savedExtractCollection.rows.length} unique email address(es) retained. The collection stays here until you press Clear. Downloading does not delete it.</p></div>}
         {tool==="extract"&&savedExtractJob&&<div className="notice savedRunNotice"><b>Saved extraction available</b><div className="savedCount"><strong>{savedExtractJob.nextIndex.toLocaleString()} / {savedExtractJob.candidates.length.toLocaleString()}</strong><span>websites completed</span></div><progress className="savedProgress" value={savedExtractJob.nextIndex} max={Math.max(savedExtractJob.candidates.length,1)}/><p>Your previous results are stored on this device.</p><button className="secondary" type="button" disabled={busy} onClick={()=>processSavedExtraction(savedExtractJob)}>Resume extraction →</button> <button className="secondary" type="button" disabled={busy} onClick={()=>{localStorage.removeItem(EXTRACT_JOB_KEY);setSavedExtractJob(null);setNotice("Saved extraction cleared.");}}>Discard saved run</button></div>}
-        <div className="actions"><button className="primary" onClick={run} disabled={busy}>{busy?"Processing…":tool==="send"?"Send campaign":tool==="extract"?"Extract emails":tool==="verify"?"Verify emails":"Sort emails"} <span>→</span></button><button className="secondary" onClick={()=>{setInput("");setOutput("");setNotice("");setFileName("");if(tool==="extract"){localStorage.removeItem(EXTRACT_COLLECTION_KEY);localStorage.removeItem(EXTRACT_JOB_KEY);setSavedExtractCollection(null);setSavedExtractJob(null);setResultRows([]);setExtractProgress({done:0,total:0});}setSmtp({host:"",port:"587",username:"",password:"",fromEmail:"",fromName:""});setMessage("");setPlainText("");}}>Clear</button></div>
+        <div className="actions"><button className="primary" onClick={run} disabled={busy}>{busy?"Processing…":tool==="send"?"Send campaign":tool==="extract"?"Extract emails":tool==="verify"?"Verify emails":"Sort emails"} <span>→</span></button><button className="secondary" onClick={()=>{setInput("");setOutput("");setNotice("");setFileName("");if(tool==="extract"){if(backgroundJobId){void fetch("/api/extract/background",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"cancel",jobId:backgroundJobId})});setBackgroundJobId("");localStorage.removeItem(BACKGROUND_JOB_KEY);setBackgroundStatus(null);}localStorage.removeItem(EXTRACT_COLLECTION_KEY);localStorage.removeItem(EXTRACT_JOB_KEY);setSavedExtractCollection(null);setSavedExtractJob(null);setResultRows([]);setExtractProgress({done:0,total:0});}setSmtp({host:"",port:"587",username:"",password:"",fromEmail:"",fromName:""});setMessage("");setPlainText("");}}>Clear</button></div>
         {notice&&<div className="notice">{notice}{busy&&extractProgress.total>0&&<div style={{marginTop:10}}><progress value={extractProgress.done} max={extractProgress.total} style={{width:"100%"}}/><small>{extractProgress.done} / {extractProgress.total} websites processed</small></div>}</div>}
         {output&&<div className="results"><div className="resultTop"><b>Results</b><div className="downloadActions"><button className="secondary small" onClick={()=>download("csv")}>CSV ↓</button><button className="secondary small" onClick={()=>download("xlsx")}>Excel ↓</button><button className="secondary small" onClick={()=>download("txt")}>TXT ↓</button></div></div><pre>{output}</pre></div>}
       </section>
