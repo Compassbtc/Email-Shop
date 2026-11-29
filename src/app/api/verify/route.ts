@@ -32,15 +32,32 @@ async function dnsQuery(endpoint: string, domain: string, type: "MX" | "A" | "AA
     const url = new URL(endpoint);
     url.searchParams.set("name", domain);
     url.searchParams.set("type", type);
-    const response = await fetch(url, {
-      headers: endpoint.includes("cloudflare-dns.com")
-        ? { accept: "application/dns-json" }
-        : { accept: "application/json" },
-      signal: AbortSignal.timeout(2500),
-      cache: "no-store",
-    });
-    if (!response.ok) return null;
-    return await response.json() as DnsResponse;
+    // Retry transient network failures; large batches can otherwise turn
+    // temporary resolver delays into thousands of false "unconfirmed" results.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const response = await fetch(url, {
+          headers: endpoint.includes("cloudflare-dns.com")
+            ? { accept: "application/dns-json" }
+            : { accept: "application/json" },
+          signal: AbortSignal.timeout(5000),
+          cache: "no-store",
+        });
+        if (!response.ok) {
+          if (attempt === 0 && response.status >= 500) {
+            await new Promise((resolve) => setTimeout(resolve, 200));
+            continue;
+          }
+          return null;
+        }
+        return await response.json() as DnsResponse;
+      } catch {
+        if (attempt === 0) {
+          await new Promise((resolve) => setTimeout(resolve, 200));
+        }
+      }
+    }
+    return null;
   } catch {
     return null;
   }
@@ -142,7 +159,7 @@ export async function POST(req: NextRequest) {
     const domains = Array.from(new Set(
       normalized.filter((item) => item.format).map((item) => item.domain)
     ));
-    const mxResults = await mapWithConcurrency(domains, 32, async (domain) => ({
+    const mxResults = await mapWithConcurrency(domains, 16, async (domain) => ({
       domain,
       mx: await lookupMx(domain),
     }));
