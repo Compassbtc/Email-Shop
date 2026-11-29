@@ -28,7 +28,9 @@ export async function POST(req: NextRequest) {
       const state = {id:jobId,status:"queued",total:emails.length,checked:0,valid:[],invalid:[],unconfirmed:[],emails,completedBatches:[],createdAt:Date.now(),updatedAt:Date.now()};
       await redis.set(KEY+jobId,state,{ex:TTL});
       try {
-        const messages=[];\n        for(let start=0;start<emails.length;start+=BATCH) messages.push({body:{jobId,start,emails:emails.slice(start,start+BATCH),attempt:0}});\n        for(let offset=0;offset<messages.length;offset+=100) await queue.sendBatch(messages.slice(offset,offset+100));
+        const messages=[];
+        for(let start=0;start<emails.length;start+=BATCH) messages.push({body:{jobId,start,emails:emails.slice(start,start+BATCH),attempt:0}});
+        for(let offset=0;offset<messages.length;offset+=100) await queue.sendBatch(messages.slice(offset,offset+100));
       } catch(error) {
         await redis.set(KEY+jobId,{...state,status:"paused",error:"Queue publishing failed. Resume to retry.",updatedAt:Date.now()},{ex:TTL});
         throw error;
@@ -53,7 +55,9 @@ export async function POST(req: NextRequest) {
       if(state.status==="completed"||state.status==="cancelled") return NextResponse.json({error:"This job cannot be resumed."},{status:409});
       const done=new Set(state.completedBatches||[]);
       await redis.set(KEY+jobId,{...state,status:"queued",updatedAt:Date.now()},{ex:TTL});
-      const messages=[];\n      for(let start=0;start<state.emails.length;start+=BATCH) if(!done.has(start)) messages.push({body:{jobId,start,emails:state.emails.slice(start,start+BATCH),attempt:0}});\n      for(let offset=0;offset<messages.length;offset+=100) await queue.sendBatch(messages.slice(offset,offset+100));
+      const messages=[];
+      for(let start=0;start<state.emails.length;start+=BATCH) if(!done.has(start)) messages.push({body:{jobId,start,emails:state.emails.slice(start,start+BATCH),attempt:0}});
+      for(let offset=0;offset<messages.length;offset+=100) await queue.sendBatch(messages.slice(offset,offset+100));
       return NextResponse.json({jobId,status:"queued"});
     }
     return NextResponse.json({error:"Unsupported action."},{status:400});
