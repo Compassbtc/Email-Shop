@@ -9,7 +9,7 @@ const BATCH_SIZE = 5;
 const EMAIL_RE = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
 const EXCLUDED = new Set(["gmail.com","googlemail.com","outlook.com","outlook.co.uk","hotmail.com","hotmail.co.uk","live.com","live.co.uk","msn.com"]);
 const CONTACT_PATH = /contact|about|team|staff|impressum|reach[-_ ]?us|support|directory|leadership|people/i;
-const MAX_CONTACT_PAGES = 10;
+const MAX_CONTACT_PAGES = 12;
 const CONTINENT_COUNTRIES = {
   "Asia": "Afghanistan OR Armenia OR Azerbaijan OR Bahrain OR Bangladesh OR Bhutan OR Brunei OR Cambodia OR China OR Cyprus OR Georgia OR India OR Indonesia OR Iran OR Iraq OR Israel OR Japan OR Jordan OR Kazakhstan OR Kuwait OR Kyrgyzstan OR Laos OR Lebanon OR Malaysia OR Maldives OR Mongolia OR Myanmar OR Nepal OR North Korea OR Oman OR Pakistan OR Palestine OR Philippines OR Qatar OR Saudi Arabia OR Singapore OR South Korea OR Sri Lanka OR Syria OR Taiwan OR Tajikistan OR Thailand OR Timor-Leste OR Turkey OR Turkmenistan OR United Arab Emirates OR Uzbekistan OR Vietnam OR Yemen",
   "Africa": "Algeria OR Angola OR Benin OR Botswana OR Burkina Faso OR Burundi OR Cabo Verde OR Cameroon OR Central African Republic OR Chad OR Comoros OR Congo OR DR Congo OR Djibouti OR Egypt OR Equatorial Guinea OR Eritrea OR Eswatini OR Ethiopia OR Gabon OR Gambia OR Ghana OR Guinea OR Guinea-Bissau OR Ivory Coast OR Kenya OR Lesotho OR Liberia OR Libya OR Madagascar OR Malawi OR Mali OR Mauritania OR Mauritius OR Morocco OR Mozambique OR Namibia OR Niger OR Nigeria OR Rwanda OR Sao Tome and Principe OR Senegal OR Seychelles OR Sierra Leone OR Somalia OR South Africa OR South Sudan OR Sudan OR Tanzania OR Togo OR Tunisia OR Uganda OR Zambia OR Zimbabwe",
@@ -103,7 +103,9 @@ async function handle(body){
       // Always inspect relevant same-origin contact pages, even when the homepage has emails.
       // This increases coverage while keeping discovery bounded to a small set of useful pages.
       const main=emailsIn(searchable(page.html));add(main);
-      await Promise.all(contactLinks(page.html,page.url).map(async link=>{try{const second=await fetchPage(link);add(emailsIn(searchable(second.html)));}catch(e){errors.push(link+": "+(e?.message||"Could not fetch"));}}));
+      for(const match of page.html.matchAll(/href\\s*=\\s*["']mailto:([^"'?]+)/gi))add(emailsIn(decode(match[1])));
+      const extraLinks=contactLinks(page.html,page.url);
+      await Promise.all(extraLinks.map(async link=>{try{const second=await fetchPage(link);add(emailsIn(searchable(second.html)));for(const match of second.html.matchAll(/href\\s*=\\s*["']mailto:([^"'?]+)/gi))add(emailsIn(decode(match[1])));}catch(e){errors.push(link+": "+(e?.message||"Could not fetch"));}}));
     }catch(e){errors.push(raw+": "+(e?.message||"Could not fetch"));}}));
     return {emails:[...found.values()],sitesVisited,errors:errors.slice(0,10)};
   }
