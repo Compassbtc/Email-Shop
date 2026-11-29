@@ -190,23 +190,55 @@ export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
     if (renderUrl && renderToken) {
-      const upstream = await fetch(renderUrl + "/api/extract/search", {
-        method: "POST",
-        headers: { "content-type": "application/json", "authorization": "Bearer " + renderToken },
-        body: JSON.stringify(body),
-        cache: "no-store",
-        signal: AbortSignal.timeout(60000),
-      });
-      const data = await upstream.json().catch(() => ({ error: "The Render extraction service returned an unreadable response." }));
-      if (upstream.ok && body?.phase !== "process") {
-        await recordEvent("extract_discovery_page", {
-          keyword: typeof body?.keyword === "string" ? body.keyword.slice(0, 100) : "",
-          country: typeof body?.country === "string" ? body.country.slice(0, 80) : "",
-          offset: Number.isInteger(body?.offset) ? body.offset : 0,
-          candidates: Array.isArray(data?.candidates) ? data.candidates.length : 0,
-        });
+      let upstreamStatus = 502;
+      let data: any = null;
+      let lastProblem = "Render did not return a readable response.";
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          const upstream = await fetch(renderUrl + "/api/extract/search", {
+            method: "POST",
+            headers: { "content-type": "application/json", "authorization": "Bearer " + renderToken },
+            body: JSON.stringify(body),
+            cache: "no-store",
+            signal: AbortSignal.timeout(40000),
+          });
+          upstreamStatus = upstream.status;
+          const responseText = await upstream.text();
+          try {
+            data = JSON.parse(responseText);
+          } catch {
+            data = null;
+            lastProblem = "Render returned a non-JSON response (HTTP " + upstream.status + "). The service may still be starting.";
+          }
+          const temporary = [502, 503, 504].includes(upstream.status) || data === null;
+          if (temporary && attempt === 0) {
+            await new Promise((resolve) => setTimeout(resolve, 1200));
+            continue;
+          }
+          if (data === null) {
+            return NextResponse.json({ error: lastProblem + " Please try again in a moment." }, { status: 502 });
+          }
+          if (!upstream.ok && temporary) {
+            return NextResponse.json({ error: (typeof data.error === "string" ? data.error : lastProblem) + " Please try again in a moment." }, { status: upstream.status });
+          }
+          if (upstream.ok && body?.phase !== "process") {
+            await recordEvent("extract_discovery_page", {
+              keyword: typeof body?.keyword === "string" ? body.keyword.slice(0, 100) : "",
+              country: typeof body?.country === "string" ? body.country.slice(0, 80) : "",
+              offset: Number.isInteger(body?.offset) ? body.offset : 0,
+              candidates: Array.isArray(data?.candidates) ? data.candidates.length : 0,
+            });
+          }
+          return NextResponse.json(data, { status: upstream.status });
+        } catch (error) {
+          lastProblem = error instanceof Error ? error.message : "The connection to Render failed.";
+          if (attempt === 0) {
+            await new Promise((resolve) => setTimeout(resolve, 1200));
+            continue;
+          }
+        }
       }
-      return NextResponse.json(data, { status: upstream.status });
+      return NextResponse.json({ error: "Could not get a readable response from Render after an automatic retry. " + lastProblem + " Please try again." }, { status: upstreamStatus >= 500 ? upstreamStatus : 502 });
     }
     if (body.phase === "process") {
       const urls = Array.isArray(body.urls) ? body.urls.slice(0, BATCH_SIZE).filter((v: unknown): v is string => typeof v === "string") : [];
