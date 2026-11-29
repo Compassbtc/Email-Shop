@@ -1,7 +1,7 @@
 import http from "node:http";
 import dns from "node:dns/promises";
 import ipaddr from "ipaddr.js";
-import pdfParse from "pdf-parse";
+import { PDFParse } from "pdf-parse";
 
 const PORT = Number(process.env.PORT || 10000);
 const SERVICE_TOKEN = process.env.EXTRACTOR_SERVICE_TOKEN || "";
@@ -121,8 +121,13 @@ async function handle(body){
           if(doc.contentType.includes("application/pdf")){
             if(documentsRead>=2)return;
             documentsRead++;
-            try{const parsed=await pdfParse(Buffer.from(doc.buffer));add(emailsIn(parsed.text||""));}
-            catch(e){errors.push(doc.url.toString()+": PDF text could not be read");}
+            let parser;
+            try{
+              parser=new PDFParse({data:Buffer.from(doc.buffer)});
+              const parsed=await parser.getText();
+              add(emailsIn(parsed.text||""));
+            }catch(e){errors.push(doc.url.toString()+": PDF text could not be read");}
+            finally{if(parser)await parser.destroy().catch(()=>{});}
           }else{
             add(emailsIn(searchable(doc.html)));
             for(const match of doc.html.matchAll(/href\s*=\s*["']mailto:([^"'?]+)/gi))add(emailsIn(decode(match[1])));
