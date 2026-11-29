@@ -329,7 +329,7 @@ export default function Home() {
           <p>{(verifyJobStatus.checked||0).toLocaleString()} / {(verifyJobStatus.total||0).toLocaleString()} checked · {(verifyJobStatus.validCount||0).toLocaleString()} confirmed · {(verifyJobStatus.invalidCount||0).toLocaleString()} invalid · {(verifyJobStatus.unconfirmedCount||0).toLocaleString()} unconfirmed</p>
           <progress className="savedProgress" value={verifyJobStatus.checked||0} max={Math.max(verifyJobStatus.total||1,1)}/>
           <div className="actions">
-            {verifyJobStatus.status==="paused"?<button className="secondary" type="button" onClick={()=>verificationAction("resume").catch((e:any)=>setNotice(e.message))}>Resume</button>:<button className="secondary" type="button" onClick={()=>verificationAction("pause").catch((e:any)=>setNotice(e.message))}>Pause</button>}
+            {(verifyJobStatus.status==="paused"||verifyJobStatus.status==="failed")?<button className="secondary" type="button" onClick={()=>verificationAction("resume").catch((e:any)=>setNotice(e.message))}>Resume</button>:<button className="secondary" type="button" onClick={()=>verificationAction("pause").catch((e:any)=>setNotice(e.message))}>Pause</button>}
             <button className="secondary" type="button" onClick={()=>verificationAction("cancel").catch((e:any)=>setNotice(e.message))}>Cancel</button>
           </div>
         </div>}
