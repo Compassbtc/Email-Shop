@@ -55,8 +55,8 @@ export default function Home() {
         if(!active)return;
         setVerifyJobStatus(data);
         if(data.status==="completed"){
-          const rows=data.results||[];
-          setOutput(rows.filter((r:any)=>r.status==="domain_accepts_mail").map((r:any)=>r.email).join("\n"));
+          const rows=data.validEmails||[];
+          setOutput(rows.join("\n"));
           setNotice(`Verification completed. Checked ${data.checked} addresses: ${data.validCount||0} confirmed, ${data.invalidCount||0} invalid, ${data.unconfirmedCount||0} unconfirmed (not included).`);
           localStorage.removeItem("email-shop-verify-job-v1");setVerifyJobId("");
         } else if(data.status==="failed") setNotice(data.error||"Some verification batches failed. Resume to retry unfinished batches.");
