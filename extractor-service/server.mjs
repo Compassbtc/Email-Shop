@@ -10,6 +10,18 @@ const EMAIL_RE = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
 const EXCLUDED = new Set(["gmail.com","googlemail.com","outlook.com","outlook.co.uk","hotmail.com","hotmail.co.uk","live.com","live.co.uk","msn.com"]);
 const CONTACT_PATH = /contact|about|team|staff|impressum|reach[-_ ]?us|support|directory|leadership|people/i;
 const MAX_CONTACT_PAGES = 10;
+const CONTINENT_COUNTRIES = {
+  "Asia": "Afghanistan OR Armenia OR Azerbaijan OR Bahrain OR Bangladesh OR Bhutan OR Brunei OR Cambodia OR China OR Cyprus OR Georgia OR India OR Indonesia OR Iran OR Iraq OR Israel OR Japan OR Jordan OR Kazakhstan OR Kuwait OR Kyrgyzstan OR Laos OR Lebanon OR Malaysia OR Maldives OR Mongolia OR Myanmar OR Nepal OR North Korea OR Oman OR Pakistan OR Palestine OR Philippines OR Qatar OR Saudi Arabia OR Singapore OR South Korea OR Sri Lanka OR Syria OR Taiwan OR Tajikistan OR Thailand OR Timor-Leste OR Turkey OR Turkmenistan OR United Arab Emirates OR Uzbekistan OR Vietnam OR Yemen",
+  "Africa": "Algeria OR Angola OR Benin OR Botswana OR Burkina Faso OR Burundi OR Cabo Verde OR Cameroon OR Central African Republic OR Chad OR Comoros OR Congo OR DR Congo OR Djibouti OR Egypt OR Equatorial Guinea OR Eritrea OR Eswatini OR Ethiopia OR Gabon OR Gambia OR Ghana OR Guinea OR Guinea-Bissau OR Ivory Coast OR Kenya OR Lesotho OR Liberia OR Libya OR Madagascar OR Malawi OR Mali OR Mauritania OR Mauritius OR Morocco OR Mozambique OR Namibia OR Niger OR Nigeria OR Rwanda OR Sao Tome and Principe OR Senegal OR Seychelles OR Sierra Leone OR Somalia OR South Africa OR South Sudan OR Sudan OR Tanzania OR Togo OR Tunisia OR Uganda OR Zambia OR Zimbabwe",
+  "Europe": "Albania OR Andorra OR Austria OR Belarus OR Belgium OR Bosnia OR Bulgaria OR Croatia OR Cyprus OR Czechia OR Denmark OR Estonia OR Finland OR France OR Germany OR Greece OR Hungary OR Iceland OR Ireland OR Italy OR Kosovo OR Latvia OR Liechtenstein OR Lithuania OR Luxembourg OR Malta OR Moldova OR Monaco OR Montenegro OR Netherlands OR North Macedonia OR Norway OR Poland OR Portugal OR Romania OR Russia OR San Marino OR Serbia OR Slovakia OR Slovenia OR Spain OR Sweden OR Switzerland OR Ukraine OR United Kingdom OR Vatican",
+  "North America": "Antigua and Barbuda OR Bahamas OR Barbados OR Belize OR Canada OR Costa Rica OR Cuba OR Dominica OR Dominican Republic OR El Salvador OR Grenada OR Guatemala OR Haiti OR Honduras OR Jamaica OR Mexico OR Nicaragua OR Panama OR Saint Kitts and Nevis OR Saint Lucia OR Saint Vincent OR Trinidad and Tobago OR United States",
+  "South America": "Argentina OR Bolivia OR Brazil OR Chile OR Colombia OR Ecuador OR Guyana OR Paraguay OR Peru OR Suriname OR Uruguay OR Venezuela",
+  "Oceania": "Australia OR Fiji OR Kiribati OR Marshall Islands OR Micronesia OR Nauru OR New Zealand OR Palau OR Papua New Guinea OR Samoa OR Solomon Islands OR Tonga OR Tuvalu OR Vanuatu"
+};
+function countrySearchTerm(value) {
+  const entry = Object.entries(CONTINENT_COUNTRIES).find(([name]) => name.toLowerCase() === String(value || "").trim().toLowerCase());
+  return entry ? "(" + entry[1].split(" OR ").map(name => '"' + name + '"').join(" OR ") + ")" : value;
+}
 
 function json(res, status, data) {
   const body = JSON.stringify(data);
@@ -102,7 +114,7 @@ async function handle(body){
   const direct=/^(https?:\/\/)?([a-z0-9-]+\.)+[a-z]{2,}([\/\?#].*)?$/i.test(keyword);
   let discovered=[],hasMore=false;
   if(direct){if(offset===0)discovered=[{title:keyword,url:/^https?:\/\//i.test(keyword)?keyword:"https://"+keyword}];}
-  else {const page=await search([keyword,country,"business company contact email"].filter(Boolean).join(" "),offset);discovered=page.results;hasMore=page.hasMore;}
+  else {const page=await search([keyword,country?countrySearchTerm(country):"","business company contact email"].filter(Boolean).join(" "),offset);discovered=page.results;hasMore=page.hasMore;}
   const seen=new Set(),candidates=discovered.filter(item=>{try{const host=new URL(item.url).hostname.toLowerCase().replace(/^www\./,"");if(seen.has(host))return false;seen.add(host);return true;}catch{return false;}}).slice(0,MAX_SITES);
   return {candidates,offset,nextOffset:hasMore?offset+100:null,hasMore,batchSize:BATCH_SIZE};
 }
