@@ -224,51 +224,22 @@ export default function Home() {
         setNotice(`Grouped ${found.length} email address(es) into ${domains.length} domain group(s). Removed ${removed} Gmail/Outlook-family address(es), including Hotmail.`);
       }else if(tool==="extract"){
         if(searchKeyword.trim()){
-          const country=allCountries?"":searchCountry.trim();
-          setExtractProgress({done:0,total:0});
-          const headers={"Content-Type":"application/json"};
-          const candidateMap=new Map<string,{title:string;url:string}>();
-          let offset=0;
-          let discoveryError="";
-          while(offset<1000&&candidateMap.size<1000){
-            if(offset>0)await new Promise(resolve=>setTimeout(resolve,2200));
-            try{
-              const discover=await fetch("/api/extract/search",{method:"POST",headers,body:JSON.stringify({keyword:searchKeyword,country,offset,urls:offset===0?input.split(/[\\s,]+/).filter(Boolean).slice(0,10):[]})});
-              const plan=await readApiResponse(discover);
-              if(!discover.ok)throw new Error(plan.error||"Website discovery failed.");
-              for(const candidate of plan.candidates||[]){
-                try{const host=new URL(candidate.url).hostname.toLowerCase().replace(/^www\./,"");if(!candidateMap.has(host))candidateMap.set(host,candidate);}catch{/* Ignore malformed search candidates. */}
-              }
-              setNotice(`Discovering websites: ${Math.min(offset+100,1000)} of up to 1,000 search positions. Found ${candidateMap.size} unique websites so far.`);
-              if(!plan.hasMore||plan.nextOffset===null||!plan.nextOffset)break;
-              offset=plan.nextOffset;
-            }catch(error:any){
-              discoveryError=error.message||"Website discovery paused.";
-              if(!candidateMap.size)throw error;
-              break;
-            }
-          }
-          const candidates=[...candidateMap.values()].slice(0,1000);
-          if(!candidates.length)throw new Error(discoveryError||"No websites were discovered.");
-          if(discoveryError)setNotice(`Discovery returned ${candidates.length} websites before pausing: ${discoveryError}. Processing the websites already found.`);
-          const existingRows=resultRows.length?resultRows:(savedExtractCollection?.rows||[]);
-          const job:SavedExtractJob={version:1,keyword:searchKeyword,country,candidates,nextIndex:0,rows:existingRows,errors:[],visited:0,updatedAt:Date.now()};
-          setExtractProgress({done:0,total:candidates.length});
-          setSavedExtractJob(job);
-          try{localStorage.setItem(EXTRACT_JOB_KEY,JSON.stringify(job));}catch{throw new Error("Browser storage is full. Clear some device storage before starting a resumable 1,000-site run.");}
-          await processSavedExtraction(job);
+          await startKeywordBackground();
         }else{
-          const urls=input.split(/[\s,]+/).filter(Boolean);
-          if(!urls.length)throw new Error("Enter a keyword or domain, or paste website URLs.");
-          const all:string[]=[],errors:string[]=[];
-          for(let i=0;i<urls.length;i+=10){
-            const res=await fetch("/api/extract",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({urls:urls.slice(i,i+10)})});
-            const data=await readApiResponse(res);if(!res.ok)throw new Error(data.error||"Extraction failed.");
-            all.push(...data.emails);errors.push(...(data.errors||[]));
-          }
-          const unique=[...new Set(all)].filter(email=>!excludedMailboxDomains.has(email.split("@")[1]?.toLowerCase()||""));setOutput(unique.join("\n"));
-          setNotice(`Found ${unique.length} unique email address(es). ${errors.length?`${errors.length} URL(s) could not be processed.`:""}`);
-        }}else if(tool==="verify"){
+          const urls=input.split(/[\\s,]+/).filter(Boolean);
+          if(!urls.length)throw new Error("Enter a keyword or paste website URLs.");
+          if(!backgroundAuthorized)throw new Error("Confirm that you own or have explicit permission to inspect every approved domain.");
+          const domains=[...new Set(approvedDomains.split(/[\\s,;]+/).map(value=>value.trim().toLowerCase().replace(/^https?:\\/\\//,"").replace(/^www\\./,"").replace(/\\/$/,"")).filter(Boolean))];
+          if(!domains.length)throw new Error("Enter the approved domains for these website URLs.");
+          if(domains.length>50)throw new Error("You can approve up to 50 domains per job.");
+          for(const domain of domains){if(!/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,}$/i.test(domain))throw new Error("Invalid domain: "+domain);}
+          const res=await fetch("/api/extract/background",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"start-pages",urls,approvedDomains:domains,authorized:true,keyword:"Submitted website URLs",country:allCountries?"":searchCountry.trim(),rows:resultRows.length?resultRows:(savedExtractCollection?.rows||[])})});
+          const data=await readApiResponse(res);
+          if(!res.ok)throw new Error(data.error||"Could not queue these websites for background extraction.");
+          setBackgroundJobId(data.jobId);localStorage.setItem(BACKGROUND_JOB_KEY,data.jobId);
+          setBackgroundStatus(data);
+          setNotice("Your website extraction has been queued in Cloudflare. "+data.total+" approved websites will be processed in the background, even when you close this page.");
+        }else if(tool==="verify"){
         const list=extractEmails(input);if(!list.length)throw new Error("Paste email addresses or upload a file.");
         const all:any[]=[];
         for(let i=0;i<list.length;i+=10000){
