@@ -24,6 +24,7 @@ export default function Home() {
   const [allCountries,setAllCountries]=useState(false);
   const [approvedDomains,setApprovedDomains]=useState("");
   const [backgroundJobId,setBackgroundJobId]=useState(""),[backgroundStatus,setBackgroundStatus]=useState<any>(null),[backgroundAuthorized,setBackgroundAuthorized]=useState(false);
+  const [verifyJobId,setVerifyJobId]=useState(""),[verifyJobStatus,setVerifyJobStatus]=useState<any>(null);
   const [resultRows,setResultRows]=useState<{email:string;website:string;business:string;country:string}[]>([]);
   const [sortRows,setSortRows]=useState<{email:string;domain:string}[]>([]);
   const [savedExtractJob,setSavedExtractJob]=useState<SavedExtractJob|null>(null);
@@ -41,8 +42,36 @@ export default function Home() {
   },[input]);
   const [enabled,setEnabled]=useState<Record<Tool,boolean>>({extract:true,verify:true,sort:true,send:true});
   useEffect(()=>{fetch("/api/tools/status",{cache:"no-store"}).then(r=>r.ok?r.json():null).then(d=>{if(d)setEnabled({extract:d.extractor,verify:d.verifier,sort:d.sorter,send:d.sender});}).catch(()=>{});},[]);
-  useEffect(()=>{try{const backgroundId=localStorage.getItem(BACKGROUND_JOB_KEY);if(backgroundId)setBackgroundJobId(backgroundId);const saved=localStorage.getItem(EXTRACT_COLLECTION_KEY);if(saved){const collection=JSON.parse(saved) as SavedExtractCollection;if(collection?.version===1&&Array.isArray(collection.rows)){setSavedExtractCollection(collection);setResultRows(collection.rows);setOutput(["EMAIL,BUSINESS,WEBSITE,COUNTRY",...collection.rows.map(r=>[r.email,r.business,r.website,r.country].join(","))].join("\\n"));}}const raw=localStorage.getItem(EXTRACT_JOB_KEY);if(raw){const job=JSON.parse(raw) as SavedExtractJob;if(job?.version===1&&Array.isArray(job.candidates)&&Number.isInteger(job.nextIndex)&&job.nextIndex>=0&&job.nextIndex<=job.candidates.length){setSavedExtractJob(job);setResultRows(job.rows||[]);setExtractProgress({done:job.nextIndex,total:job.candidates.length});}}}catch{localStorage.removeItem(EXTRACT_JOB_KEY);}},[]);
+  useEffect(()=>{try{const verifyId=localStorage.getItem("email-shop-verify-job-v1");if(verifyId)setVerifyJobId(verifyId);const backgroundId=localStorage.getItem(BACKGROUND_JOB_KEY);if(backgroundId)setBackgroundJobId(backgroundId);const saved=localStorage.getItem(EXTRACT_COLLECTION_KEY);if(saved){const collection=JSON.parse(saved) as SavedExtractCollection;if(collection?.version===1&&Array.isArray(collection.rows)){setSavedExtractCollection(collection);setResultRows(collection.rows);setOutput(["EMAIL,BUSINESS,WEBSITE,COUNTRY",...collection.rows.map(r=>[r.email,r.business,r.website,r.country].join(","))].join("\\n"));}}const raw=localStorage.getItem(EXTRACT_JOB_KEY);if(raw){const job=JSON.parse(raw) as SavedExtractJob;if(job?.version===1&&Array.isArray(job.candidates)&&Number.isInteger(job.nextIndex)&&job.nextIndex>=0&&job.nextIndex<=job.candidates.length){setSavedExtractJob(job);setResultRows(job.rows||[]);setExtractProgress({done:job.nextIndex,total:job.candidates.length});}}}catch{localStorage.removeItem(EXTRACT_JOB_KEY);}},[]);
 
+  useEffect(()=>{
+    if(!verifyJobId)return;
+    let active=true;
+    const poll=async()=>{
+      try{
+        const res=await fetch("/api/verify/background",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"status",jobId:verifyJobId})});
+        const data=await readApiResponse(res);
+        if(!res.ok)throw new Error(data.error||"Could not read verification progress.");
+        if(!active)return;
+        setVerifyJobStatus(data);
+        if(data.status==="completed"){
+          const rows=data.results||[];
+          setOutput(rows.filter((r:any)=>r.status==="domain_accepts_mail").map((r:any)=>r.email).join("\n"));
+          setNotice(`Verification completed. Checked ${data.checked} addresses: ${data.validCount||0} confirmed, ${data.invalidCount||0} invalid, ${data.unconfirmedCount||0} unconfirmed (not included).`);
+          localStorage.removeItem("email-shop-verify-job-v1");setVerifyJobId("");
+        } else if(data.status==="failed") setNotice(data.error||"Some verification batches failed. Resume to retry unfinished batches.");
+      }catch(error:any){if(active)setNotice(error.message||"Verification progress could not be refreshed.");}
+    };
+    void poll();const timer=window.setInterval(poll,2500);
+    return ()=>{active=false;window.clearInterval(timer);};
+  },[verifyJobId]);
+  async function verificationAction(action:"pause"|"resume"|"cancel"){
+    if(!verifyJobId)return;
+    const res=await fetch("/api/verify/background",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action,jobId:verifyJobId})});
+    const data=await readApiResponse(res);if(!res.ok)throw new Error(data.error||"Verification control failed.");
+    setVerifyJobStatus((old:any)=>({...old,...data}));
+    setNotice(action==="pause"?"Verification paused. Your progress is saved.":action==="resume"?"Verification resumed in the background.":"Verification cancelled.");
+  }
   function extractEmails(text:string){
     const cleaned=text.replace(/u003e(?=[A-Z0-9._%+-]+@)/gi,"").replace(/%20(?=[A-Z0-9._%+-]+@)/gi,"");
     const placeholderDomains=new Set([
@@ -231,16 +260,10 @@ export default function Home() {
           setNotice("Your website extraction has been queued in Cloudflare. "+data.total+" approved websites will be processed in the background, even when you close this page.");
         }}else if(tool==="verify"){
         const list=extractEmails(input);if(!list.length)throw new Error("Paste email addresses or upload a file.");
-        const all:any[]=[];
-        for(let i=0;i<list.length;i+=10000){
-          const res=await fetch("/api/verify",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({emails:list.slice(i,i+10000)})});
-          const data=await readApiResponse(res);if(!res.ok)throw new Error(data.error||"Verification failed.");all.push(...data.results);
-        }
-        const valid=all.filter(r=>r.format==="valid"&&r.status==="domain_accepts_mail");
-        const invalid=all.filter(r=>r.format!=="valid"||r.status==="no_mx_record");
-        const unconfirmed=all.filter(r=>r.format==="valid"&&r.status==="dns_lookup_failed");
-        setOutput(valid.map(r=>r.email).join("\n"));
-        setNotice(`Checked ${all.length} addresses. Kept ${valid.length} confirmed valid email(s). Removed ${invalid.length} invalid email(s). ${unconfirmed.length} address(es) could not be confirmed because DNS lookup failed; these were not included.`);
+        const res=await fetch("/api/verify/background",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"start",emails:list})});
+        const data=await readApiResponse(res);if(!res.ok)throw new Error(data.error||"Could not start background verification.");
+        setVerifyJobId(data.jobId);setVerifyJobStatus(data);localStorage.setItem("email-shop-verify-job-v1",data.jobId);
+        setNotice(`Verification queued in the background for ${data.total.toLocaleString()} unique email addresses. It will continue when you leave the website.`);
       }else{
         const list=extractEmails(input);if(!consent)throw new Error("Confirm that every recipient opted in.");
         if(!list.length)throw new Error("Add recipient email addresses.");
@@ -301,6 +324,16 @@ export default function Home() {
         {tool==="extract"&&savedExtractJob&&<div className="notice savedRunNotice"><b>Saved extraction available</b><div className="savedCount"><strong>{savedExtractJob.nextIndex.toLocaleString()} / {savedExtractJob.candidates.length.toLocaleString()}</strong><span>websites completed</span></div><progress className="savedProgress" value={savedExtractJob.nextIndex} max={Math.max(savedExtractJob.candidates.length,1)}/><p>Your previous results are stored on this device.</p><button className="secondary" type="button" disabled={busy} onClick={async()=>{try{setBusy(true);await resumeSavedExtractionInBackground();}catch(e:any){setNotice(e.message);}finally{setBusy(false);}}}>Resume in background →</button> <button className="secondary" type="button" onClick={()=>{discardSavedRunRef.current=true;try{localStorage.removeItem(EXTRACT_JOB_KEY);}catch{}setSavedExtractJob(null);setExtractProgress({done:0,total:0});setNotice("Extraction stopped. Already extracted emails are saved and have not been deleted. Only the unfinished saved run was discarded.");}}>Discard saved run</button><p className="hint">This stops the unfinished extraction only. It does not delete any emails already collected or your saved email collection.</p></div>}
         <div className="actions"><button className="primary" onClick={run} disabled={busy}>{busy?"Processing…":tool==="send"?"Send campaign":tool==="extract"?"Extract emails":tool==="verify"?"Verify emails":"Sort emails"} <span>→</span></button><button className="secondary" onClick={()=>{setInput("");setOutput("");setNotice("");setFileName("");if(tool==="extract"){if(backgroundJobId){void fetch("/api/extract/background",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"cancel",jobId:backgroundJobId})});setBackgroundJobId("");localStorage.removeItem(BACKGROUND_JOB_KEY);setBackgroundStatus(null);}localStorage.removeItem(EXTRACT_COLLECTION_KEY);localStorage.removeItem(EXTRACT_JOB_KEY);setSavedExtractCollection(null);setSavedExtractJob(null);setResultRows([]);setExtractProgress({done:0,total:0});}setSmtp({host:"",port:"587",username:"",password:"",fromEmail:"",fromName:""});setMessage("");setPlainText("");}}>Clear</button></div>
         {notice&&<div className="notice">{notice}</div>}
+        {tool==="verify"&&verifyJobStatus&&verifyJobId&&<div className="notice">
+          <b>Background verification</b>
+          <p>{(verifyJobStatus.checked||0).toLocaleString()} / {(verifyJobStatus.total||0).toLocaleString()} checked · {(verifyJobStatus.validCount||0).toLocaleString()} confirmed · {(verifyJobStatus.invalidCount||0).toLocaleString()} invalid · {(verifyJobStatus.unconfirmedCount||0).toLocaleString()} unconfirmed</p>
+          <progress className="savedProgress" value={verifyJobStatus.checked||0} max={Math.max(verifyJobStatus.total||1,1)}/>
+          <div className="actions">
+            {verifyJobStatus.status==="paused"?<button className="secondary" type="button" onClick={()=>verificationAction("resume").catch((e:any)=>setNotice(e.message))}>Resume</button>:<button className="secondary" type="button" onClick={()=>verificationAction("pause").catch((e:any)=>setNotice(e.message))}>Pause</button>}
+            <button className="secondary" type="button" onClick={()=>verificationAction("cancel").catch((e:any)=>setNotice(e.message))}>Cancel</button>
+          </div>
+        </div>}
+
         {output&&<div className="results"><div className="resultTop"><b>Results</b><div className="downloadActions"><button className="secondary small" onClick={()=>download("csv")}>CSV ↓</button><button className="secondary small" onClick={()=>download("xlsx")}>Excel ↓</button><button className="secondary small" onClick={()=>download("txt")}>TXT ↓</button></div></div>{tool==="sort"&&sortRows.length?<div className="sortedGroups">{[...new Set(sortRows.map(row=>row.domain))].map(domain=>{const group=sortRows.filter(row=>row.domain===domain);return <section className="sortedGroup" key={domain}><div className="resultTop"><b>{domain}</b><div className="downloadActions"><span>{group.length} email(s)</span><button className="secondary small" onClick={()=>downloadSortedGroup(domain)}>Download list ↓</button></div></div><pre>{group.map(row=>row.email).join("\\n")}</pre></section>;})}</div>:<pre>{output}</pre>}</div>}
       </section>
     </section>
