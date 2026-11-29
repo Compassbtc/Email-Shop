@@ -18,7 +18,7 @@ const EMAIL_RE = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
 const EXCLUDED = new Set(["gmail.com","googlemail.com","outlook.com","outlook.co.uk","hotmail.com","hotmail.co.uk","live.com","live.co.uk","msn.com"]);
 const MAX_PAGE_BYTES = 450_000;
 const MAX_BACKGROUND_PAGES = 10000;
-const DISCOVERY_RESULTS_PER_DOMAIN = 100;
+const DISCOVERY_RESULTS_PER_DOMAIN = 200;
 
 async function robotsPermit(url: URL): Promise<boolean> {
   const robotsUrl = new URL("/robots.txt", url.origin);
@@ -58,7 +58,7 @@ async function inspectUrl(rawUrl: string, env: Env, country = "") {
   const url = await assertPublicHttpUrl(rawUrl);
   if (!(await robotsPermit(url))) throw new Error("Blocked by the website's robots.txt policy.");
   if (!env.EXTRACTOR_SERVICE_URL || !env.EXTRACTOR_SERVICE_TOKEN) throw new Error("Render extraction service is not configured on the Cloudflare Worker.");
-  const endpoint = env.EXTRACTOR_SERVICE_URL.replace(/\\/$/, "") + "/api/extract/search";
+  const endpoint = env.EXTRACTOR_SERVICE_URL.replace(/\/$/, "") + "/api/extract/search";
   const response = await fetch(endpoint, {
     method: "POST",
     headers: { "content-type": "application/json", "authorization": "Bearer " + env.EXTRACTOR_SERVICE_TOKEN },
@@ -120,29 +120,32 @@ export default {
           const domain = String(job.domain || "").toLowerCase();
           if (!state.approvedDomains?.includes(domain) || typeof job.keyword !== "string" || (state.discoveredDomains || []).includes(domain)) { message.ack(); continue; }
           const query = ["site:" + domain, job.keyword, job.country || ""].filter(Boolean).join(" ");
-          const endpoint = new URL("https://freeserp.ai/api.php");
-          endpoint.searchParams.set("index", "sites"); endpoint.searchParams.set("q", query);
-          endpoint.searchParams.set("size", "100"); endpoint.searchParams.set("from", "0");
-          const controller = new AbortController();
-          const timer = setTimeout(() => controller.abort(), 10000);
-          let data: any;
-          try {
-            const response = await fetch(endpoint, { signal: controller.signal, headers: { "Accept": "application/json", "User-Agent": "EMAIL-SHOP/1.0 (authorized domain search)" } });
-            if (!response.ok) throw new Error("Search provider returned HTTP " + response.status);
-            data = await response.json();
-          } finally { clearTimeout(timer); }
-          if (!Array.isArray(data?.results)) throw new Error("Search provider returned an unexpected response.");
           const candidates = new Set<string>();
-          for (const item of data.results) {
-            const raw = typeof item?.url === "string" ? item.url : typeof item?.domain === "string" ? "https://" + item.domain : "";
-            if (!raw) continue;
+          for (const pageOffset of [0, 100]) {
+            const endpoint = new URL("https://freeserp.ai/api.php");
+            endpoint.searchParams.set("index", "sites"); endpoint.searchParams.set("q", query);
+            endpoint.searchParams.set("size", "100"); endpoint.searchParams.set("from", String(pageOffset));
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), 10000);
+            let data: any;
             try {
-              const url = new URL(raw);
-              const host = url.hostname.toLowerCase().replace(/^www[.]/, "");
-              if (!["http:", "https:"].includes(url.protocol) || !(host === domain || host.endsWith("." + domain))) continue;
-              url.hash = ""; candidates.add(url.toString());
-            } catch { /* Ignore malformed provider results. */ }
-            if (candidates.size >= DISCOVERY_RESULTS_PER_DOMAIN) break;
+              const response = await fetch(endpoint, { signal: controller.signal, headers: { "Accept": "application/json", "User-Agent": "EMAIL-SHOP/1.0 (authorized domain search)" } });
+              if (!response.ok) throw new Error("Search provider returned HTTP " + response.status);
+              data = await response.json();
+            } finally { clearTimeout(timer); }
+            if (!Array.isArray(data?.results)) throw new Error("Search provider returned an unexpected response.");
+            for (const item of data.results) {
+              const raw = typeof item?.url === "string" ? item.url : typeof item?.domain === "string" ? "https://" + item.domain : "";
+              if (!raw) continue;
+              try {
+                const url = new URL(raw);
+                const host = url.hostname.toLowerCase().replace(/^www[.]/, "");
+                if (!["http:", "https:"].includes(url.protocol) || !(host === domain || host.endsWith("." + domain))) continue;
+                url.hash = ""; candidates.add(url.toString());
+              } catch { /* Ignore malformed provider results. */ }
+              if (candidates.size >= DISCOVERY_RESULTS_PER_DOMAIN) break;
+            }
+            if (data.results.length < 100 || candidates.size >= DISCOVERY_RESULTS_PER_DOMAIN) break;
           }
           const latest = await redis.get<any>(stateKey);
           if (!latest) { message.ack(); continue; }
