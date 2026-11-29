@@ -69,7 +69,8 @@ export default function Home() {
     if(!verifyJobId)return;
     const res=await fetch("/api/verify/background",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action,jobId:verifyJobId})});
     const data=await readApiResponse(res);if(!res.ok)throw new Error(data.error||"Verification control failed.");
-    setVerifyJobStatus((old:any)=>({...old,...data}));
+    if(action==="cancel"){localStorage.removeItem("email-shop-verify-job-v1");setVerifyJobId("");setVerifyJobStatus(null);}
+    else setVerifyJobStatus((old:any)=>({...old,...data}));
     setNotice(action==="pause"?"Verification paused. Your progress is saved.":action==="resume"?"Verification resumed in the background.":"Verification cancelled.");
   }
   function extractEmails(text:string){
