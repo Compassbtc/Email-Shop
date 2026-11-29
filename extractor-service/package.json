@@ -8,6 +8,6 @@
   },
   "dependencies": {
     "ipaddr.js": "^2.2.0",
-    "pdf-parse": "1.1.1"
+    "pdf-parse": "2.4.5"
   }
 }
