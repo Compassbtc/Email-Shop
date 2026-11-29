@@ -204,7 +204,7 @@ export default {
         if (checkpoint) {
           const rows = new Map<string, ExtractedRow>((checkpoint.rows || []).map((row: ExtractedRow) => [row.email, row]));
           for (const row of result.rows) if (!rows.has(row.email)) rows.set(row.email, { ...row, country: checkpoint.country || "All Countries" });
-          const errors = [...(checkpoint.errors || []), ...result.errors.map((entry) => ({ url: job.urls[0], message: entry }))].slice(-1000);
+          const errors = [...(checkpoint.errors || []), ...result.errors.map((entry) => ({ url: job.urls?.[0] || "", message: entry }))].slice(-1000);
           await redis.set(stateKey, {
             ...checkpoint,
             rows: [...rows.values()],
