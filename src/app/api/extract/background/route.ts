@@ -6,7 +6,7 @@ import { guard } from "@/lib/api";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 const KEY = "email-shop:extract:job:";
-const MAX_URLS = 10000;
+const MAX_URLS = 1000;
 
 function validSubmittedUrl(value: unknown): value is string {
   if (typeof value !== "string" || value.length > 2048) return false;
@@ -77,7 +77,7 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: "Submit 1 to 50 valid approved domains." }, { status: 400 });
       }
       if (!Array.isArray(body.urls) || body.urls.length < 1 || body.urls.length > MAX_URLS || !body.urls.every(validSubmittedUrl)) {
-        return NextResponse.json({ error: "Submit up to 10,000 valid website URLs to resume." }, { status: 400 });
+        return NextResponse.json({ error: "Submit up to 1,000 valid website URLs to resume." }, { status: 400 });
       }
       const approvedDomains = [...new Set(body.approvedDomains.map((value: string) => value.toLowerCase().replace(/^www\./, "")))];
       const urls = [...new Set((body.urls as string[]).filter((raw) => {
