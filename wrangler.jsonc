@@ -62,7 +62,8 @@
   "observability": {
     "enabled": true
   },
-  // Preview uses dedicated queues created in Cloudflare; it never consumes production jobs.\n  "previews": {
+  // Preview uses dedicated queues created in Cloudflare; it never consumes production jobs.
+  "previews": {
     "vars": {
       "EXTRACTOR_SERVICE_URL": "https://extractor-preview-disabled.invalid",
       "SMTP_SERVICE_URL": "https://smtp-preview-disabled.invalid"
