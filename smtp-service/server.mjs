@@ -1,4 +1,5 @@
 import http from "node:http";
+import { timingSafeEqual } from "node:crypto";
 import dns from "node:dns/promises";
 import net from "node:net";
 import ipaddr from "ipaddr.js";
@@ -73,7 +74,7 @@ function readBody(req) {
 function safeEqual(a, b) {
   const left = Buffer.from(String(a));
   const right = Buffer.from(String(b));
-  return left.length === right.length && require("node:crypto").timingSafeEqual(left, right);
+  return left.length === right.length && timingSafeEqual(left, right);
 }
 
 async function handleSmtp(body) {
