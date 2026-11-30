@@ -61,5 +61,23 @@
   },
   "observability": {
     "enabled": true
+  },
+  "previews": {
+    "vars": {
+      "EXTRACTOR_SERVICE_URL": "https://extractor-preview-disabled.invalid",
+      "SMTP_SERVICE_URL": "https://smtp-preview-disabled.invalid"
+    },
+    "queues": {
+      "producers": [
+        {
+          "binding": "EXTRACTION_QUEUE",
+          "queue": "email-shop-extraction-preview"
+        },
+        {
+          "binding": "VERIFICATION_QUEUE",
+          "queue": "email-shop-verification-preview"
+        }
+      ]
+    }
   }
 }
