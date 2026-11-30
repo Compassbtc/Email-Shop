@@ -25,12 +25,13 @@ export async function POST(req: NextRequest) {
     if (new TextEncoder().encode(raw).byteLength > MAX_REQUEST_BYTES) {
       return NextResponse.json({ error: "Request is too large." }, { status: 413 });
     }
-    let body: unknown;
-    try { body = JSON.parse(raw); }
+    let parsed: unknown;
+    try { parsed = JSON.parse(raw); }
     catch { return NextResponse.json({ error: "Invalid request body." }, { status: 400 }); }
-    if (!body || typeof body !== "object" || Array.isArray(body)) {
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
       return NextResponse.json({ error: "Invalid request body." }, { status: 400 });
     }
+    const body = parsed as Record<string, unknown>;
 
     const endpoint = new URL("/smtp", serviceUrl);
     if (endpoint.protocol !== "https:") {
