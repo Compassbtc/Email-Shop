@@ -62,7 +62,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Use a sender address on your verified bidexbank.com domain." }, { status: 400 });
     }
     if (!fromName) return NextResponse.json({ error: "Enter a sender name." }, { status: 400 });
-    const from = fromName.replace(/[<>\\r\\n]/g, "") + " <" + fromEmail + ">";
+    const from = fromName.replace(/[<>\r\n]/g, "") + " <" + fromEmail + ">";
 
     if (body.mode === "test") {
       const sent = await sendWithResend(apiKey, {
