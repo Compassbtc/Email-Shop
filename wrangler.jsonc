@@ -8,7 +8,8 @@
   ],
   "workers_dev": true,
   "vars": {
-    "EXTRACTOR_SERVICE_URL": "https://email-shop.onrender.com"
+    "EXTRACTOR_SERVICE_URL": "https://email-shop.onrender.com",
+    "SMTP_SERVICE_URL": "https://email-shop-smtp.onrender.com"
   },
   "queues": {
     "producers": [
