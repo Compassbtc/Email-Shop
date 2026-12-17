@@ -13,17 +13,16 @@ const MAX_RECIPIENTS = 10000;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 async function enqueuePending(queue: any, redis: any, campaignId: string, recipients: string[]) {
-  let batch: { body: { campaignId: string; index: number } }[] = [];
-  for (let index = 0; index < recipients.length; index++) {
-    const status = await redis.get(PREFIX + campaignId + ":recipient:" + index);
-    if (status === "sent" || status === "failed") continue;
-    batch.push({ body: { campaignId, index } });
-    if (batch.length === 100) {
-      await queue.sendBatch(batch);
-      batch = [];
-    }
+  for (let start = 0; start < recipients.length; start += 100) {
+    const end = Math.min(start + 100, recipients.length);
+    const statuses = await Promise.all(Array.from({ length: end - start }, (_, offset) =>
+      redis.get(PREFIX + campaignId + ":recipient:" + (start + offset))
+    ));
+    const messages = statuses.flatMap((status: string | null, offset: number) =>
+      status === "sent" || status === "failed" ? [] : [{ body: { campaignId, index: start + offset } }]
+    );
+    if (messages.length) await queue.sendBatch(messages);
   }
-  if (batch.length) await queue.sendBatch(batch);
 }
 
 export async function POST(req: NextRequest) {
@@ -74,14 +73,18 @@ export async function POST(req: NextRequest) {
     if (!state) return NextResponse.json({ error: "Campaign not found or expired." }, { status: 404 });
     const stats = await redis.hgetall<any>(key + ":stats") || {};
     const sent = Number(stats.sent || 0), failed = Number(stats.failed || 0);
-    if (body.action === "status") return NextResponse.json({ campaignId, status: state.status, total: state.total, sent, failed, pending: Math.max(0, state.total - sent - failed), updatedAt: state.updatedAt, error: state.error || "" });
+    if (body.action === "status") {
+      const complete = sent + failed >= state.total;
+      if (complete && state.status !== "completed") await redis.set(key, { ...state, status: "completed", encryptedPayload: "", updatedAt: Date.now() }, { ex: TTL });
+      return NextResponse.json({ campaignId, status: complete ? "completed" : state.status, total: state.total, sent, failed, pending: Math.max(0, state.total - sent - failed), updatedAt: state.updatedAt, error: state.error || "" });
+    }
     if (body.action === "pause") {
       if (["completed", "cancelled"].includes(state.status)) return NextResponse.json({ error: "This campaign cannot be paused." }, { status: 409 });
       await redis.set(key, { ...state, status: "paused", updatedAt: Date.now() }, { ex: TTL });
       return NextResponse.json({ campaignId, status: "paused" });
     }
     if (body.action === "cancel") {
-      await redis.set(key, { ...state, status: "cancelled", updatedAt: Date.now() }, { ex: TTL });
+      await redis.set(key, { ...state, status: "cancelled", encryptedPayload: "", updatedAt: Date.now() }, { ex: TTL });
       return NextResponse.json({ campaignId, status: "cancelled" });
     }
     if (body.action === "resume") {
