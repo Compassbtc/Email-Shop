@@ -5,6 +5,7 @@ import net from "node:net";
 import ipaddr from "ipaddr.js";
 import nodemailer from "nodemailer";
 import sanitizeHtml from "sanitize-html";
+import { startSenderQueue, createSenderJob, getSenderJob, controlSenderJob, wakeSenderQueue } from "./sender-queue.mjs";
 
 const PORT = Number(process.env.PORT || 10000);
 const TOKEN = process.env.SMTP_SERVICE_TOKEN || "";
@@ -156,15 +157,34 @@ async function handleSmtp(body) {
 
 const server = http.createServer(async (req, res) => {
   if (req.method === "GET" && req.url === "/health") return json(res, 200, { ok: true, service: "email-shop-smtp" });
-  if (req.method !== "POST" || !["/smtp"].includes(req.url || "")) return json(res, 404, { error: "Not found." });
+  if (req.method !== "GET" && req.method !== "POST" && req.method !== "PATCH") return json(res, 404, { error: "Not found." });
+  if (!["/smtp", "/jobs", "/wake"].includes(new URL(req.url || "/", "http://localhost").pathname)) return json(res, 404, { error: "Not found." });
   if (!TOKEN || !safeEqual(req.headers.authorization || "", "Bearer " + TOKEN)) return json(res, 401, { error: "Unauthorized." });
   try {
+    const url = new URL(req.url || "/", "http://localhost");
+    if (req.method === "GET" && url.pathname === "/wake") {
+      return json(res, 200, await wakeSenderQueue());
+    }
+    if (req.method === "GET" && url.pathname === "/jobs") {
+      const job = await getSenderJob(url.searchParams.get("id"));
+      return job ? json(res, 200, job) : json(res, 404, { error: "Campaign not found." });
+    }
+    if (req.method === "POST" && url.pathname === "/jobs") {
+      const job = await createSenderJob(await readBody(req));
+      return json(res, 202, job);
+    }
+    if (req.method === "PATCH" && url.pathname === "/jobs") {
+      const body = await readBody(req);
+      const job = await controlSenderJob(body.jobId, body.action);
+      return json(res, 200, job);
+    }
+    if (req.method !== "POST" || url.pathname !== "/smtp") return json(res, 404, { error: "Not found." });
     const body = await readBody(req);
     const result = await handleSmtp(body);
     return json(res, 200, result);
   } catch (error) {
     const message = error instanceof Error ? error.message : "";
-    const safe = /SMTP host|valid SMTP host|port 465|username, password|valid recipient|opted in|subject|HTML message|Unknown request mode|Invalid JSON|too large/.test(message)
+    const safe = /SMTP host|valid SMTP host|port 465|username, password|valid recipient|opted in|subject|HTML message|Unknown request mode|Invalid JSON|too large|SENDER_ENCRYPTION_KEY|Background sender storage|Campaign not found|Invalid campaign|cannot perform|between 1 and 50,000|Add a subject|Complete the SMTP/.test(message)
       ? message
       : "SMTP connection or sending failed. Check your settings and provider credentials.";
     return json(res, 400, { error: safe });
@@ -172,3 +192,6 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(PORT, "0.0.0.0");
+
+
+startSenderQueue();
