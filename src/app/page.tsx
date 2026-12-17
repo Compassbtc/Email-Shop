@@ -98,8 +98,8 @@ export default function Home() {
     const data=await readApiResponse(res);
     if(!res.ok)throw new Error(data.error||"Sender campaign action failed.");
     setSenderCampaignStatus((old:any)=>({...old,...data}));
-    if(action==="cancel"){localStorage.removeItem("email-shop-sender-campaign-v1");setSenderCampaignId("");}
-    setNotice(action==="pause"?"Campaign paused. Progress is saved.":action==="resume"?"Campaign resumed in the background.":action==="cancel"?"Campaign cancelled.":"Campaign status updated.");
+    if(action==="cancel")setSenderCampaignStatus((old:any)=>({...old,status:"cancelled"}));
+    setNotice(action==="pause"?"Campaign paused. Progress is saved.":action==="resume"?"Campaign resumed in the background.":action==="cancel"?"Campaign cancelled. Delivery log remains available.":"Campaign status updated.");
     return data;
   }
   useEffect(()=>{
