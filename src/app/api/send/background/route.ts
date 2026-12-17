@@ -21,7 +21,11 @@ async function enqueuePending(queue: any, redis: any, campaignId: string, recipi
     const messages = statuses.flatMap((status: string | null, offset: number) =>
       status === "sent" || status === "failed" ? [] : [{ body: { campaignId, index: start + offset } }]
     );
-    if (messages.length) {\n      const delaySeconds = Math.max(1, Math.ceil((start / 100) * (3600 / maxPerHour)));\n      if (delaySeconds > 86400) throw new Error("This campaign is too large for the configured sending rate. Split it into smaller campaigns or choose a provider-approved higher rate.");\n      await queue.sendBatch(messages, { delaySeconds });\n    }
+    if (messages.length) {
+      const delaySeconds = Math.max(1, Math.ceil((start / 100) * (3600 / maxPerHour)));
+      if (delaySeconds > 86400) throw new Error("This campaign is too large for the configured sending rate. Split it into smaller campaigns or choose a provider-approved higher rate.");
+      await queue.sendBatch(messages, { delaySeconds });
+    }
   }
 }
 
