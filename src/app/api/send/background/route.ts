@@ -30,7 +30,7 @@ async function enqueuePending(queue: any, redis: any, campaignId: string, recipi
 }
 
 export async function POST(req: NextRequest) {
-  const blocked = await guard(req, 5);
+  const blocked = await guard(req, 120);
   if (blocked) return blocked;
   if (!(await isToolEnabled("sender"))) return NextResponse.json({ error: "Email Sender is temporarily disabled." }, { status: 503 });
   const redis = getRedis();
