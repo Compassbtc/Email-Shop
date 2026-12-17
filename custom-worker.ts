@@ -7,13 +7,18 @@ type ExtractionQueueJob = { jobId: string; mode?: "discover" | "pages"; domain?:
 type QueueMessage = { body: ExtractionQueueJob; ack(): void; retry(options?: { delaySeconds?: number }): void };
 type QueueBatch = { queue: string; messages: QueueMessage[] };
 type VerifyQueueJob = { jobId:string; start:number; emails:string[]; attempt?:number };
+type SenderQueueJob = { campaignId: string; index: number };
 interface Env {
   EXTRACTION_QUEUE: { send(message: ExtractionQueueJob): Promise<void> };
   VERIFICATION_QUEUE: { send(message: VerifyQueueJob): Promise<void> };
+  SENDER_QUEUE: { send(message: SenderQueueJob): Promise<void> };
   UPSTASH_REDIS_REST_URL: string;
   UPSTASH_REDIS_REST_TOKEN: string;
   EXTRACTOR_SERVICE_URL: string;
   EXTRACTOR_SERVICE_TOKEN: string;
+  SMTP_SERVICE_URL: string;
+  SMTP_SERVICE_TOKEN: string;
+  SENDER_ENCRYPTION_KEY: string;
 }
 type ExtractedRow = { email: string; website: string; business: string; country?: string };
 const EMAIL_RE = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
@@ -106,6 +111,83 @@ export default {
   async queue(batch: QueueBatch, env: Env) {
     if (!env.UPSTASH_REDIS_REST_URL || !env.UPSTASH_REDIS_REST_TOKEN) throw new Error("Background storage is not configured.");
     const redis = new Redis({ url: env.UPSTASH_REDIS_REST_URL, token: env.UPSTASH_REDIS_REST_TOKEN });
+    if (batch.queue === "email-shop-sender" || batch.queue === "email-shop-sender-dlq") {
+      const deadLetter = batch.queue === "email-shop-sender-dlq";
+      for (const message of batch.messages) {
+        const job = message.body as SenderQueueJob;
+        if (!job || typeof job.campaignId !== "string" || !Number.isInteger(job.index) || job.index < 0) { message.ack(); continue; }
+        const key = "email-shop:sender:campaign:" + job.campaignId;
+        const recipientKey = key + ":recipient:" + job.index;
+        try {
+          const state = await redis.get<any>(key);
+          if (!state || state.status === "cancelled" || state.status === "paused") { message.ack(); continue; }
+          const previous = await redis.get<string>(recipientKey);
+          if (previous === "sent" || previous === "failed") { message.ack(); continue; }
+          if (deadLetter) {
+            await redis.set(recipientKey, "failed", { ex: 604800 });
+            await redis.hincrby(key + ":stats", "failed", 1);
+            const stats = await redis.hgetall<any>(key + ":stats") || {};
+            const sent = Number(stats.sent || 0), failed = Number(stats.failed || 0);
+            const latest = await redis.get<any>(key);
+            if (latest && latest.status !== "cancelled" && latest.status !== "paused") {
+              await redis.set(key, { ...latest, status: sent + failed >= latest.total ? "completed" : "queued", updatedAt: Date.now() }, { ex: 604800 });
+            }
+            message.ack();
+            continue;
+          }
+          const lockKey = key + ":lock:" + job.index;
+          const acquired = await redis.set(lockKey, "1", { nx: true, ex: 180 });
+          if (!acquired) { message.retry({ delaySeconds: 20 }); continue; }
+          try {
+            const latest = await redis.get<any>(key);
+            if (!latest || latest.status === "cancelled" || latest.status === "paused") { message.ack(); continue; }
+            const current = await redis.get<string>(recipientKey);
+            if (current === "sent" || current === "failed") { message.ack(); continue; }
+            const email = latest.recipients?.[job.index];
+            if (typeof email !== "string") { message.ack(); continue; }
+            const encoded = String(latest.encryptedPayload || "");
+            const packed = Uint8Array.from(atob(encoded), (char) => char.charCodeAt(0));
+            const iv = packed.slice(0, 12), ciphertext = packed.slice(12);
+            const rawKey = Uint8Array.from(atob(env.SENDER_ENCRYPTION_KEY || ""), (char) => char.charCodeAt(0));
+            if (rawKey.length !== 32 || packed.length <= 12) throw new Error("Sender encryption configuration is invalid.");
+            const cryptoKey = await crypto.subtle.importKey("raw", rawKey, "AES-GCM", false, ["decrypt"]);
+            const plaintext = await crypto.subtle.decrypt({ name: "AES-GCM", iv }, cryptoKey, ciphertext);
+            const payload = JSON.parse(new TextDecoder().decode(plaintext));
+            if (!env.SMTP_SERVICE_URL || !env.SMTP_SERVICE_TOKEN) throw new Error("SMTP service is not configured.");
+            const endpoint = new URL("/smtp", env.SMTP_SERVICE_URL);
+            if (endpoint.protocol !== "https:") throw new Error("SMTP service must use HTTPS.");
+            const response = await fetch(endpoint, {
+              method: "POST",
+              headers: { "content-type": "application/json", "authorization": "Bearer " + env.SMTP_SERVICE_TOKEN, "cache-control": "no-store" },
+              body: JSON.stringify({ mode: "send", smtp: payload.smtp, recipients: [email], subject: payload.subject, html: payload.html, text: payload.text, consent: true }),
+              signal: AbortSignal.timeout(45000),
+              redirect: "error",
+            });
+            const result = await response.json().catch(() => ({})) as any;
+            if (!response.ok || Number(result.accepted || 0) !== 1) throw new Error("SMTP provider did not accept this recipient.");
+            await redis.set(recipientKey, "sent", { ex: 604800 });
+            await redis.hincrby(key + ":stats", "sent", 1);
+            const stats = await redis.hgetall<any>(key + ":stats") || {};
+            const sent = Number(stats.sent || 0), failed = Number(stats.failed || 0);
+            const currentState = await redis.get<any>(key);
+            if (currentState && currentState.status !== "cancelled" && currentState.status !== "paused") {
+              await redis.set(key, { ...currentState, status: sent + failed >= currentState.total ? "completed" : "sending", updatedAt: Date.now() }, { ex: 604800 });
+            }
+            message.ack();
+          } finally {
+            await redis.del(lockKey);
+          }
+        } catch (error) {
+          console.error("EMAIL SHOP background sender batch failed", error);
+          if (deadLetter) {
+            message.retry({ delaySeconds: 60 });
+          } else {
+            message.retry({ delaySeconds: 30 });
+          }
+        }
+      }
+      return;
+    }
     if (batch.queue === "email-shop-verification") {
       for (const message of batch.messages) {
         const job = message.body as unknown as VerifyQueueJob;
