@@ -42,6 +42,8 @@ export async function POST(req: NextRequest) {
     const env = context.env as any;
     const queue = env.SENDER_QUEUE;
     if (!queue) return NextResponse.json({ error: "Sender queue is not connected to this Worker yet." }, { status: 503 });
+    const configuredRate = Number(env.SENDER_MAX_PER_HOUR || 10000);
+    const maxPerHour = Number.isFinite(configuredRate) ? Math.max(1, Math.min(10000, Math.floor(configuredRate))) : 10000;
 
     if (body.action === "start") {
       if (body.consent !== true) return NextResponse.json({ error: "Confirm that every recipient has opted in and the message includes unsubscribe instructions." }, { status: 400 });
