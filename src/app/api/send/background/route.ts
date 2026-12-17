@@ -78,6 +78,17 @@ export async function POST(req: NextRequest) {
       if (complete && state.status !== "completed") await redis.set(key, { ...state, status: "completed", encryptedPayload: "", updatedAt: Date.now() }, { ex: TTL });
       return NextResponse.json({ campaignId, status: complete ? "completed" : state.status, total: state.total, sent, failed, pending: Math.max(0, state.total - sent - failed), updatedAt: state.updatedAt, error: state.error || "" });
     }
+    if (body.action === "results") {
+      const offset = Number.isInteger(body.offset) && body.offset >= 0 ? body.offset : 0;
+      const limit = Math.min(100, Math.max(1, Number.isInteger(body.limit) ? body.limit : 100));
+      const end = Math.min(state.total, offset + limit);
+      const rows = await Promise.all(Array.from({ length: Math.max(0, end - offset) }, async (_, position) => {
+        const index = offset + position;
+        const status = await redis.get<string>(key + ":recipient:" + index);
+        return { email: state.recipients[index], status: status || "pending" };
+      }));
+      return NextResponse.json({ campaignId, offset, limit, total: state.total, rows });
+    }
     if (body.action === "pause") {
       if (["completed", "cancelled"].includes(state.status)) return NextResponse.json({ error: "This campaign cannot be paused." }, { status: 409 });
       await redis.set(key, { ...state, status: "paused", updatedAt: Date.now() }, { ex: TTL });
