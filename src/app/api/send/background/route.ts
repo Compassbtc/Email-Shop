@@ -16,6 +16,7 @@ async function enqueuePending(queue: any, redis: any, campaignId: string, recipi
   const batchIntervalSeconds = Math.ceil((3600 * 100) / maxPerHour);
   const lastBatch = Math.floor(Math.max(0, recipients.length - 1) / 100);
   if (lastBatch * batchIntervalSeconds > 86400) throw new Error("This campaign is too large for the configured sending rate. Split it into smaller campaigns or choose a provider-approved higher rate.");
+  let scheduledBatch = 0;
   for (let start = 0; start < recipients.length; start += 100) {
     const end = Math.min(start + 100, recipients.length);
     const statuses = await Promise.all(Array.from({ length: end - start }, (_, offset) =>
@@ -25,8 +26,9 @@ async function enqueuePending(queue: any, redis: any, campaignId: string, recipi
       status === "sent" || status === "failed" ? [] : [{ body: { campaignId, index: start + offset } }]
     );
     if (messages.length) {
-      const delaySeconds = Math.max(1, Math.ceil((start / 100) * batchIntervalSeconds));
+      const delaySeconds = Math.max(1, scheduledBatch * batchIntervalSeconds);
       await queue.sendBatch(messages, { delaySeconds });
+      scheduledBatch += 1;
     }
   }
 }
