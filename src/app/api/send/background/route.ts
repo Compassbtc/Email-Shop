@@ -12,7 +12,7 @@ const TTL = 60 * 60 * 24 * 7;
 const MAX_RECIPIENTS = 10000;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-async function enqueuePending(queue: any, redis: any, campaignId: string, recipients: string[]) {
+async function enqueuePending(queue: any, redis: any, campaignId: string, recipients: string[], maxPerHour: number) {
   for (let start = 0; start < recipients.length; start += 100) {
     const end = Math.min(start + 100, recipients.length);
     const statuses = await Promise.all(Array.from({ length: end - start }, (_, offset) =>
@@ -21,7 +21,7 @@ async function enqueuePending(queue: any, redis: any, campaignId: string, recipi
     const messages = statuses.flatMap((status: string | null, offset: number) =>
       status === "sent" || status === "failed" ? [] : [{ body: { campaignId, index: start + offset } }]
     );
-    if (messages.length) await queue.sendBatch(messages);
+    if (messages.length) {\n      const delaySeconds = Math.max(1, Math.ceil((start / 100) * (3600 / maxPerHour)));\n      if (delaySeconds > 86400) throw new Error("This campaign is too large for the configured sending rate. Split it into smaller campaigns or choose a provider-approved higher rate.");\n      await queue.sendBatch(messages, { delaySeconds });\n    }
   }
 }
 
@@ -58,7 +58,7 @@ export async function POST(req: NextRequest) {
       await redis.set(PREFIX + campaignId, state, { ex: TTL });
       await redis.hset(PREFIX + campaignId + ":stats", { sent: 0, failed: 0 });
       try {
-        await enqueuePending(queue, redis, campaignId, recipients);
+        await enqueuePending(queue, redis, campaignId, recipients, maxPerHour);
       } catch {
         await redis.set(PREFIX + campaignId, { ...state, status: "paused", error: "Queue publishing failed. Resume this campaign to retry.", updatedAt: Date.now() }, { ex: TTL });
         return NextResponse.json({ error: "The campaign was saved but could not be fully queued. Resume it from the sender status panel." }, { status: 503 });
@@ -101,7 +101,7 @@ export async function POST(req: NextRequest) {
     if (body.action === "resume") {
       if (["completed", "cancelled"].includes(state.status)) return NextResponse.json({ error: "This campaign cannot be resumed." }, { status: 409 });
       await redis.set(key, { ...state, status: "queued", updatedAt: Date.now() }, { ex: TTL });
-      await enqueuePending(queue, redis, campaignId, state.recipients);
+      await enqueuePending(queue, redis, campaignId, state.recipients, maxPerHour);
       return NextResponse.json({ campaignId, status: "queued" });
     }
     return NextResponse.json({ error: "Unsupported action." }, { status: 400 });
