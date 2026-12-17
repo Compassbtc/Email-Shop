@@ -47,6 +47,25 @@ npm run deploy
 
 Keep `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` configured as Worker secrets/vars. Verification jobs and checkpoints are retained for seven days. Cloudflare Queue retries transient batch failures; failed jobs can be resumed from the saved checkpoint. The website can be closed while queued work continues.
 
+## Background email sender
+
+The sender uses a Cloudflare Queue consumer and Upstash Redis campaign state. Campaign submission is independent of the browser: closing the page or switching off the phone does not stop queued delivery. The UI polls campaign progress and supports pause, resume and cancel. Recipient results are stored as individual status keys; temporary SMTP settings are encrypted with AES-GCM before they are stored in Redis. The encryption key is a Cloudflare Worker secret and must never be committed to Git.
+
+Before deploying this feature, create the sender queues and configure the Worker secret:
+
+```bash
+npx wrangler queues create email-shop-sender
+npx wrangler queues create email-shop-sender-dlq
+openssl rand -base64 32
+npx wrangler secret put SENDER_ENCRYPTION_KEY
+```
+
+When prompted for `SENDER_ENCRYPTION_KEY`, paste the output of `openssl rand -base64 32`. Also ensure the existing Worker secrets `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN`, `SMTP_SERVICE_TOKEN`, and the `SMTP_SERVICE_URL` variable are configured. Deploy the Worker after creating both queues. Do not add the encryption key or SMTP credentials to GitHub, frontend variables, or Lovable client-side settings.
+
+Each campaign is limited to 10,000 unique addresses and each address is sent as a separate message. Queue retries handle temporary provider failures; after retries are exhausted, the recipient is marked failed in the dead-letter consumer. SMTP delivery is at-least-once: in the rare event that the SMTP server accepts a message but the worker crashes before saving the success checkpoint, a retry could send a duplicate. Campaign status and recipient checkpoints are retained for up to seven days. Completion and cancellation clear the encrypted SMTP payload earlier. The actual sending rate is controlled by the SMTP provider and the configured queue concurrency; 10,000/hour is a target, not a guaranteed throughput.
+
+Use only recipient lists with documented permission/consent. Keep unsubscribe instructions in every applicable campaign and honor opt-outs, bounces and complaints. Configure provider-side suppression and unsubscribe processing before high-volume use. Do not use this system to bypass provider quotas or anti-abuse controls.
+
 ## Security notes
 - The extractor rejects local/private IP targets, nonstandard ports, credentials and redirects, and caps response size and time. Cloudflare Workers supports the DNS `resolve4`/`resolve6` APIs used for preflight checks; DNS checks are not a substitute for connection-time egress controls.
 - Deploy behind a platform with outbound network controls. DNS preflight checks alone cannot fully eliminate DNS-rebinding races; for a high-assurance production extractor, route fetches through an egress proxy that blocks private/reserved IP ranges at connection time.
