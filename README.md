@@ -10,7 +10,7 @@ Public, no-registration email utilities built with Next.js.
 - Search extraction results include email, business/page title, website and selected country; export as CSV, XLSX or TXT
 - Background email syntax and DNS MX verification through Cloudflare Queues, with persistent Redis checkpoints, live progress, pause/resume/cancel and automatic queue retries
 - Deduplication, domain grouping and CSV export
-- User-supplied SMTP sending (ports 465/587), HTML and plain-text composition, preview, connection test, and per-recipient delivery results (provider-controlled sending quota)
+- Background SMTP campaigns (up to 10,000 unique opted-in recipients), encrypted temporary credentials, progress, pause/resume/cancel, automatic queue retries and downloadable per-recipient delivery logs
 - Admin console at `/admin` with activity snapshots and tool on/off controls
 - API rate limiting, request caps and private-network URL checks for extraction
 
@@ -71,7 +71,7 @@ Use only recipient lists with documented permission/consent. Keep unsubscribe in
 - Deploy behind a platform with outbound network controls. DNS preflight checks alone cannot fully eliminate DNS-rebinding races; for a high-assurance production extractor, route fetches through an egress proxy that blocks private/reserved IP ranges at connection time.
 - Add a managed WAF/bot challenge, global abuse monitoring and alerting. Trust forwarded client IP headers only when set by your hosting proxy.
 - Admin key is sent as an HTTPS request header and held only in page memory; rotate it periodically. Use a separate protected admin hostname or identity-aware access gateway for a larger team.
-- Add unsubscribe processing, suppression lists, complaint/bounce webhooks and consent evidence before expanding sending volume. The sender accepts SMTP credentials from the visitor for each browser session. Credentials are sent over HTTPS to the server for the connection/send request, are not persisted or logged by this app, and are discarded after the request. Users must use an SMTP provider account they are authorized to use.
+- Add unsubscribe processing, suppression lists, complaint/bounce webhooks and consent evidence before expanding sending volume. For a queued campaign, SMTP settings are AES-GCM encrypted with a Cloudflare Worker secret before temporary storage in Upstash Redis. The encrypted payload is cleared when the campaign completes or is cancelled; unfinished campaign records expire after seven days. Users must use an SMTP provider account they are authorized to use.
 - Provide privacy/retention/acceptable-use policies and automatic deletion of any stored user data. This starter does not persist uploaded files.
 - MX and syntax checks cannot prove an individual mailbox exists or that delivery will succeed.
 
@@ -80,7 +80,7 @@ Use only recipient lists with documented permission/consent. Keep unsubscribe in
 - URL extractor: maximum 10 URLs per API request; does not crawl an entire website.
 - Keyword extractor: maximum 3 searches per minute per client, up to 100 discovered website targets per search, processed in batches of 5 (including manually supplied URLs), and up to one detected same-site contact/about page per result. Search uses the FreeSerp structured web index first and DuckDuckGo HTML as a fallback. Coverage depends on external search providers and is not exhaustive; only publicly accessible HTML/text pages are checked.
 - Verifier: up to 100,000 unique addresses per background job, processed in 100-address queue batches. DNS and syntax checks are indicative only and cannot confirm individual mailbox existence.
-- Sender: no fixed recipient-count quota in EMAIL SHOP; SMTP provider quotas and the platform API abuse throttle apply. Only lawful, opted-in messages.
+- Sender: maximum 10,000 unique recipients per background campaign; actual hourly/daily throughput is controlled by SMTP provider quotas and Cloudflare Queue concurrency. Only lawful, opted-in messages.
 - Admin analytics: latest 500 event records and aggregate counters in Upstash Redis. The admin panel is not a full user-management system because public visitors do not have accounts.
 
 ## SMTP sender notes
@@ -88,8 +88,8 @@ Use only recipient lists with documented permission/consent. Keep unsubscribe in
 - The app tests SMTP authentication before sending. It sends one message per recipient so recipients do not see one another's addresses.
 - HTML is sanitized server-side before delivery; scripts, forms, and unsafe URL schemes are removed. An optional plain-text fallback is supported.
 - SMTP hostnames are DNS-checked and private/reserved IPs are rejected to reduce server-side request forgery risk. Only ports 465 and 587 are allowed.
-- SMTP credentials are held in page memory and included only in the HTTPS test/send request. Do not use public/shared devices; clear the page when finished. The app does not write credentials to Redis, files, or browser storage.
-- The sender has a platform API abuse throttle, but no fixed recipient-count cap. The connected SMTP provider controls its own hourly, daily, per-message and account sending quotas; provider rejections are reported as failed deliveries. Use only for recipients who explicitly opted in and provide a working unsubscribe method appropriate to your use case.
+- SMTP credentials are held in page memory for connection testing. For a queued campaign, credentials are encrypted before temporary storage in Upstash Redis and cleared on completion/cancellation or after the seven-day expiry. They are not written to browser storage or Git.
+- The sender has a platform API abuse throttle and a 10,000-recipient campaign cap. The connected SMTP provider controls its own hourly, daily, per-message and account sending quotas; provider rejections are retried and eventually recorded as failed deliveries. Use only for recipients who explicitly opted in and provide a working unsubscribe method appropriate to your use case.
 - This implementation has not been security-audited. A production launch still needs a managed WAF/bot protection, robust consent/complaint/suppression workflows, monitoring, and provider-specific SMTP testing.
 
 
