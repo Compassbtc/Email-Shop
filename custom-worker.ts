@@ -130,7 +130,7 @@ export default {
             const sent = Number(stats.sent || 0), failed = Number(stats.failed || 0);
             const latest = await redis.get<any>(key);
             if (latest && latest.status !== "cancelled" && latest.status !== "paused") {
-              await redis.set(key, { ...latest, status: sent + failed >= latest.total ? "completed" : "queued", updatedAt: Date.now() }, { ex: 604800 });
+              await redis.set(key, { ...latest, status: sent + failed >= latest.total ? "completed" : "queued", encryptedPayload: sent + failed >= latest.total ? "" : latest.encryptedPayload, updatedAt: Date.now() }, { ex: 604800 });
             }
             message.ack();
             continue;
@@ -171,7 +171,7 @@ export default {
             const sent = Number(stats.sent || 0), failed = Number(stats.failed || 0);
             const currentState = await redis.get<any>(key);
             if (currentState && currentState.status !== "cancelled" && currentState.status !== "paused") {
-              await redis.set(key, { ...currentState, status: sent + failed >= currentState.total ? "completed" : "sending", updatedAt: Date.now() }, { ex: 604800 });
+              await redis.set(key, { ...currentState, status: sent + failed >= currentState.total ? "completed" : "sending", encryptedPayload: sent + failed >= currentState.total ? "" : currentState.encryptedPayload, updatedAt: Date.now() }, { ex: 604800 });
             }
             message.ack();
           } finally {
