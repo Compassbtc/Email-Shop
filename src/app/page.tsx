@@ -25,6 +25,7 @@ export default function Home() {
   const [approvedDomains,setApprovedDomains]=useState("");
   const [backgroundJobId,setBackgroundJobId]=useState(""),[backgroundStatus,setBackgroundStatus]=useState<any>(null),[backgroundAuthorized,setBackgroundAuthorized]=useState(false);
   const [verifyJobId,setVerifyJobId]=useState(""),[verifyJobStatus,setVerifyJobStatus]=useState<any>(null);
+  const [senderCampaignId,setSenderCampaignId]=useState(""),[senderCampaignStatus,setSenderCampaignStatus]=useState<any>(null);
   const [resultRows,setResultRows]=useState<{email:string;website:string;business:string;country:string}[]>([]);
   const [sortRows,setSortRows]=useState<{email:string;domain:string}[]>([]);
   const [savedExtractJob,setSavedExtractJob]=useState<SavedExtractJob|null>(null);
@@ -42,6 +43,7 @@ export default function Home() {
   },[input]);
   const [enabled,setEnabled]=useState<Record<Tool,boolean>>({extract:true,verify:true,sort:true,send:true});
   useEffect(()=>{fetch("/api/tools/status",{cache:"no-store"}).then(r=>r.ok?r.json():null).then(d=>{if(d)setEnabled({extract:d.extractor,verify:d.verifier,sort:d.sorter,send:d.sender});}).catch(()=>{});},[]);
+  useEffect(()=>{const campaignId=localStorage.getItem("email-shop-sender-campaign-v1");if(campaignId)setSenderCampaignId(campaignId);},[]);
   useEffect(()=>{try{const verifyId=localStorage.getItem("email-shop-verify-job-v1");if(verifyId)setVerifyJobId(verifyId);const backgroundId=localStorage.getItem(BACKGROUND_JOB_KEY);if(backgroundId)setBackgroundJobId(backgroundId);const saved=localStorage.getItem(EXTRACT_COLLECTION_KEY);if(saved){const collection=JSON.parse(saved) as SavedExtractCollection;if(collection?.version===1&&Array.isArray(collection.rows)){setSavedExtractCollection(collection);setResultRows(collection.rows);setOutput(["EMAIL,BUSINESS,WEBSITE,COUNTRY",...collection.rows.map(r=>[r.email,r.business,r.website,r.country].join(","))].join("\\n"));}}const raw=localStorage.getItem(EXTRACT_JOB_KEY);if(raw){const job=JSON.parse(raw) as SavedExtractJob;if(job?.version===1&&Array.isArray(job.candidates)&&Number.isInteger(job.nextIndex)&&job.nextIndex>=0&&job.nextIndex<=job.candidates.length){setSavedExtractJob(job);setResultRows(job.rows||[]);setExtractProgress({done:job.nextIndex,total:job.candidates.length});}}}catch{localStorage.removeItem(EXTRACT_JOB_KEY);}},[]);
 
   useEffect(()=>{
@@ -73,6 +75,33 @@ export default function Home() {
     else setVerifyJobStatus((old:any)=>({...old,...data}));
     setNotice(action==="pause"?"Verification paused. Your progress is saved.":action==="resume"?"Verification resumed in the background.":"Verification cancelled.");
   }
+  async function senderAction(action:"status"|"pause"|"resume"|"cancel"){
+    if(!senderCampaignId)return;
+    const res=await fetch("/api/send/background",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action,campaignId:senderCampaignId})});
+    const data=await readApiResponse(res);
+    if(!res.ok)throw new Error(data.error||"Sender campaign action failed.");
+    setSenderCampaignStatus((old:any)=>({...old,...data}));
+    if(action==="cancel"){localStorage.removeItem("email-shop-sender-campaign-v1");setSenderCampaignId("");}
+    setNotice(action==="pause"?"Campaign paused. Progress is saved.":action==="resume"?"Campaign resumed in the background.":action==="cancel"?"Campaign cancelled.":"Campaign status updated.");
+    return data;
+  }
+  useEffect(()=>{
+    if(!senderCampaignId)return;
+    let active=true;
+    const poll=async()=>{
+      try{
+        const res=await fetch("/api/send/background",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"status",campaignId:senderCampaignId})});
+        const data=await readApiResponse(res);
+        if(active&&res.ok){
+          setSenderCampaignStatus(data);
+          if(data.status==="completed")setNotice("Campaign completed. "+data.sent+" accepted by your SMTP provider; "+data.failed+" failed.");
+          if(["completed","cancelled"].includes(data.status))window.clearInterval(timer);
+        }
+      }catch{/* The Cloudflare queue continues even if the status check is temporarily unavailable. */}
+    };
+    let timer:ReturnType<typeof setInterval>;void poll();timer=window.setInterval(poll,3000);
+    return()=>{active=false;window.clearInterval(timer);};
+  },[senderCampaignId]);
   function extractEmails(text:string){
     const cleaned=text.replace(/u003e(?=[A-Z0-9._%+-]+@)/gi,"").replace(/%20(?=[A-Z0-9._%+-]+@)/gi,"");
     const placeholderDomains=new Set([
@@ -271,10 +300,10 @@ export default function Home() {
         if(!subject.trim()||!message.trim())throw new Error("Enter a subject and message.");
         
         if(!smtp.host||!smtp.username||!smtp.password||!smtp.fromEmail)throw new Error("Complete your SMTP settings first.");
-        const res=await fetch("/api/send",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({mode:"send",smtp,recipients:list,subject,html:htmlMode?message:"",text:htmlMode?plainText:message,consent})});
-        const data=await readApiResponse(res);if(!res.ok)throw new Error(data.error||"Sending failed.");
-        setOutput(["EMAIL,STATUS",...(data.results||[]).map((r:any)=>`${r.email},${r.status}`)].join("\n"));
-        setNotice(`Sent: ${data.accepted}. Failed: ${data.failed}. SMTP password cleared from this page.`);setSmtp({...smtp,password:""});
+        const res=await fetch("/api/send/background",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"start",smtp,recipients:list,subject,html:htmlMode?message:"",text:htmlMode?plainText:message,consent})});
+        const data=await readApiResponse(res);if(!res.ok)throw new Error(data.error||"Could not queue the campaign.");
+        setSenderCampaignId(data.campaignId);setSenderCampaignStatus(data);localStorage.setItem("email-shop-sender-campaign-v1",data.campaignId);
+        setNotice(`Campaign queued for ${data.total.toLocaleString()} opted-in recipient(s). It will continue on Cloudflare while you are away. SMTP password cleared from this page.`);setSmtp({...smtp,password:""});
       }
     }catch(e:any){setNotice(e.message||"Something went wrong.");}
     finally{setBusy(false);}
@@ -318,7 +347,7 @@ export default function Home() {
           <button type="button" className="secondary" disabled={busy} onClick={async()=>{setBusy(true);setNotice("");try{const r=await fetch("/api/send",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({mode:"test",smtp})});const d=await readApiResponse(r);if(!r.ok)throw new Error(d.error||"Connection failed");setNotice("SMTP connection successful.");}catch(e:any){setNotice(e.message);}finally{setBusy(false);}}}>Test SMTP connection</button></div>
           <label>Message format</label><div className="formatTabs"><button type="button" className={htmlMode?"chosen":""} onClick={()=>setHtmlMode(true)}>HTML email</button><button type="button" className={!htmlMode?"chosen":""} onClick={()=>setHtmlMode(false)}>Plain text</button><button type="button" className="previewBtn" onClick={()=>setPreview(!preview)}>{preview?"Edit message":"Preview"}</button></div>
           {htmlMode?<><label>HTML email content</label><textarea value={message} onChange={e=>setMessage(e.target.value)} rows={9} placeholder="<h1>Hello!</h1><p>Write your HTML email here.</p>"/>{preview&&<div className="htmlPreview"><iframe title="HTML email preview" sandbox="" srcDoc={message}/></div>}<label>Plain-text fallback (optional)</label><textarea value={plainText} onChange={e=>setPlainText(e.target.value)} rows={3} placeholder="Plain-text version for email clients that do not display HTML."/></>:<><label>Message</label><textarea value={message} onChange={e=>setMessage(e.target.value)} rows={7} placeholder="Write your plain-text email…"/></>}
-          <label className="consent"><input type="checkbox" checked={consent} onChange={e=>setConsent(e.target.checked)}/> I confirm all recipients opted in and this message includes clear unsubscribe instructions.</label><div className="hint">No fixed recipient quota from EMAIL SHOP. Your SMTP provider's sending limits apply.</div></>}
+          <label className="consent"><input type="checkbox" checked={consent} onChange={e=>setConsent(e.target.checked)}/> I confirm all recipients opted in and this message includes clear unsubscribe instructions.</label><div className="hint">Campaigns run in Cloudflare after you close this page. Provider sending limits apply; the app does not bypass them.</div>{senderCampaignId&&<div className="notice"><b>Background sender campaign</b><p>Status: {senderCampaignStatus?.status||"Checking"} · {(senderCampaignStatus?.sent||0).toLocaleString()} sent · {(senderCampaignStatus?.failed||0).toLocaleString()} failed · {(senderCampaignStatus?.pending??senderCampaignStatus?.total??0).toLocaleString()} pending</p><progress className="savedProgress" value={(senderCampaignStatus?.sent||0)+(senderCampaignStatus?.failed||0)} max={Math.max(senderCampaignStatus?.total||1,1)}/><div className="actions">{senderCampaignStatus?.status==="paused"||senderCampaignStatus?.status==="failed"?<button className="secondary" type="button" onClick={()=>senderAction("resume").catch((e:any)=>setNotice(e.message))}>Resume</button>:<button className="secondary" type="button" onClick={()=>senderAction("pause").catch((e:any)=>setNotice(e.message))}>Pause</button>}<button className="secondary" type="button" onClick={()=>senderAction("cancel").catch((e:any)=>setNotice(e.message))}>Cancel</button></div>{senderCampaignStatus?.error&&<p>{senderCampaignStatus.error}</p>}</div>}</>}
         {tool!=="extract"&&tool!=="send"&&<div className="hint">Detected {emails.length} unique email address(es).</div>}
         
         {tool==="extract"&&savedExtractCollection&&<div className="notice"><b>Saved email collection</b><p>{savedExtractCollection.rows.length} unique email address(es) retained. The collection stays here until you press Clear. Downloading does not delete it.</p></div>}
